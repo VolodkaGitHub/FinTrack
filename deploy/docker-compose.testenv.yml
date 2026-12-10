@@ -1,0 +1,16 @@
+# Ізольоване тестове середовище (DEV / TEST / PRE-PROD) з опублікованих образів GHCR.
+# Накладається поверх docker-compose.yml і docker-compose.prod.yml:
+#   IMAGE_PREFIX=ghcr.io/<owner>/<repo> IMAGE_TAG=sha-<коміт> docker compose -p fintrack-<env> \
+#     -f docker-compose.yml -f docker-compose.prod.yml -f deploy/docker-compose.testenv.yml up -d --wait
+# На відміну від продакшну, у тестових середовищах листи підтвердження приймає Mailpit,
+# з якого їх читають глобальні інтеграційні (L3) і наскрізні (L5) тести.
+services:
+  mailpit:
+    profiles: !reset []
+
+  backend:
+    depends_on: !override
+      db:
+        condition: service_healthy
+      mailpit:
+        condition: service_started
