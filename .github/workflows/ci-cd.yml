@@ -1,21 +1,32 @@
-# CI/CD монолітного застосунку FinTrack (відповідальний — QA/DevOps-інженер).
-# Kanban: кожен PR проходить колонки Review → Testing лише з «зеленим» конвеєром;
-# злиття в main автоматично публікує образи та (за наявності налаштувань) розгортає продакшн.
+# CI/CD монолітного застосунку FinTrack (лабораторна робота № 4).
+#
+# Рівні тестування моделі «Пентагон» розподілено між середовищами за гілками:
+#   feature/*, pull request -> CI: збірка, статичний аналіз, L1 + L2
+#   dev                     -> CI -> образи GHCR -> середовище DEV      -> L3
+#   test                    -> CI -> образи GHCR -> середовище TEST     -> L3
+#   pre-prod                -> CI -> образи GHCR -> середовище PRE-PROD -> L3 -> L5
+#   main                    -> CI -> образи GHCR -> ручне підтвердження -> PROD
+# Середовища DEV/TEST/PRE-PROD — ізольовані стеки docker compose, підняті з тих самих
+# опублікованих образів, що потім розгортаються в PROD.
 name: CI/CD
 
 on:
   push:
-    branches: [main]
+    branches: [main, pre-prod, test, dev, 'feature/**']
   pull_request:
   workflow_dispatch:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
 
 jobs:
+  # ───────────────────────── БЕЗПЕРЕРВНА ІНТЕГРАЦІЯ ─────────────────────────
   backend:
-    name: Backend · тести та збірка (Java 21, Spring Boot)
+    name: CI · Backend — SpotBugs, L1 + L2, збірка
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -28,8 +39,12 @@ jobs:
           java-version: '21'
           cache: maven
           cache-dependency-path: backend/pom.xml
-      - name: Модульні та інтеграційні тести, пороги покриття JaCoCo, збірка jar
-        run: mvn -B verify
+      - name: Компіляція
+        run: mvn -B -ntp compile
+      - name: Статичний аналіз (SpotBugs)
+        run: mvn -B -ntp spotbugs:check
+      - name: L1 модульні + L2 інтеграційні тести, пороги покриття JaCoCo, збірка jar
+        run: mvn -B -ntp verify
       - name: Звіти тестів і покриття
         if: always()
         uses: actions/upload-artifact@v7
@@ -44,7 +59,7 @@ jobs:
           path: backend/target/fintrack.jar
 
   frontend:
-    name: Frontend · лінт, тести, збірка (React)
+    name: CI · Frontend — ESLint, TypeScript, L1 + L2, збірка
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -57,10 +72,14 @@ jobs:
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - run: npm ci --no-audit --no-fund
-      - run: npm run lint
-      - name: Тести з порогами покриття
+      - name: Статичний аналіз (ESLint)
+        run: npm run lint
+      - name: Перевірка типів (TypeScript)
+        run: npx tsc --noEmit
+      - name: Модульні та компонентні тести з порогами покриття
         run: npm run test:coverage
-      - run: npm run build
+      - name: Production-збірка
+        run: npm run build
       - name: Звіт покриття
         if: always()
         uses: actions/upload-artifact@v7
@@ -72,43 +91,29 @@ jobs:
           name: fintrack-frontend-dist
           path: frontend/dist
 
-  e2e:
-    name: E2E · Playwright проти зібраного стеку
+  # ───────────────────────── БЕЗПЕРЕРВНА ДОСТАВКА ─────────────────────────
+  meta:
+    name: CD · Визначення середовища
     needs: [backend, frontend]
+    if: github.event_name == 'push' && contains(fromJSON('["dev","test","pre-prod","main"]'), github.ref_name)
     runs-on: ubuntu-latest
+    outputs:
+      environment: ${{ steps.env.outputs.environment }}
+      tag: ${{ steps.env.outputs.tag }}
+      image_prefix: ${{ steps.env.outputs.image_prefix }}
     steps:
-      - uses: actions/checkout@v7
-      - name: Запуск FinTrack (PostgreSQL, backend, nginx + SPA, Mailpit)
-        run: docker compose up -d --build --wait
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: e2e/package-lock.json
-      - run: npm ci --no-audit --no-fund
-        working-directory: e2e
-      - run: npx playwright install --with-deps chromium
-        working-directory: e2e
-      - name: Наскрізні сценарії (API, браузер, мобільна версія)
-        run: npx playwright test
-        working-directory: e2e
-      - name: Звіт Playwright
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: playwright-report
-          path: e2e/playwright-report
-      - name: Журнали сервісів при збої
-        if: failure()
-        run: docker compose logs backend frontend
-      - name: Зупинка стеку
-        if: always()
-        run: docker compose down -v
+      - id: env
+        run: |
+          case "$GITHUB_REF_NAME" in
+            main) echo "environment=production" >> "$GITHUB_OUTPUT" ;;
+            *)    echo "environment=$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT" ;;
+          esac
+          echo "tag=sha-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+          echo "image_prefix=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
 
   docker:
-    name: Docker-образи → GitHub Container Registry
-    needs: [backend, frontend, e2e]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    name: CD · Образ ${{ matrix.component }} → GHCR
+    needs: meta
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -124,41 +129,104 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - id: meta
-        uses: docker/metadata-action@v6
-        with:
-          images: ghcr.io/${{ github.repository }}/${{ matrix.component }}
-          tags: |
-            type=sha,format=short
-            type=raw,value=latest
       - uses: docker/build-push-action@v7
         with:
           context: ${{ matrix.component }}
           push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
+          tags: |
+            ${{ needs.meta.outputs.image_prefix }}/${{ matrix.component }}:${{ needs.meta.outputs.tag }}
+            ${{ needs.meta.outputs.image_prefix }}/${{ matrix.component }}:${{ needs.meta.outputs.environment }}
           cache-from: type=gha,scope=${{ matrix.component }}
           cache-to: type=gha,mode=max,scope=${{ matrix.component }}
 
-  deploy:
-    name: Розгортання на production-сервер
-    needs: docker
-    # вмикається, коли в налаштуваннях репозиторію задано змінну DEPLOY_HOST і секрети DEPLOY_USER / DEPLOY_SSH_KEY
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.DEPLOY_HOST != ''
+  environment:
+    name: CD · Середовище ${{ needs.meta.outputs.environment }} + «Пентагон»
+    needs: [meta, docker]
+    if: needs.meta.outputs.environment != 'production'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    environment:
+      name: ${{ needs.meta.outputs.environment }}
+    env:
+      ENV_NAME: ${{ needs.meta.outputs.environment }}
+      IMAGE_PREFIX: ${{ needs.meta.outputs.image_prefix }}
+      IMAGE_TAG: ${{ needs.meta.outputs.tag }}
+      COMPOSE: docker compose -p fintrack-${{ needs.meta.outputs.environment }} -f docker-compose.yml -f docker-compose.prod.yml -f deploy/docker-compose.testenv.yml
+      E2E_BASE_URL: http://localhost:8088
+      E2E_MAILPIT_URL: http://localhost:8026
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Розгортання образів ${{ env.IMAGE_TAG }} у середовище ${{ env.ENV_NAME }}
+        run: |
+          $COMPOSE pull backend frontend
+          $COMPOSE up -d --wait
+      - name: Перевірка стану після розгортання
+        run: |
+          curl -fsS http://localhost:8088/healthz
+          code=$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8088/api/budgets)
+          test "$code" = 401 && echo " — nginx → backend → Spring Security працює (401 без токена)"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: e2e/package-lock.json
+      - run: npm ci --no-audit --no-fund
+        working-directory: e2e
+      - name: «Пентагон» L3 — глобальні інтеграційні тести
+        run: npx playwright test --project=l3
+        working-directory: e2e
+      - name: «Пентагон» L5 — наскрізні сценарії (лише PRE-PROD)
+        if: env.ENV_NAME == 'pre-prod'
+        run: |
+          npx playwright install --with-deps chromium
+          npx playwright test --project=api --project=desktop --project=mobile
+        working-directory: e2e
+      - name: Звіт Playwright
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: playwright-report-${{ env.ENV_NAME }}
+          path: e2e/playwright-report
+      - name: Журнали сервісів при збої
+        if: failure()
+        run: $COMPOSE logs backend frontend
+      - name: Зупинка середовища
+        if: always()
+        run: $COMPOSE down -v
+
+  deploy:
+    name: CD · Розгортання в PROD
+    needs: [meta, docker]
+    if: needs.meta.outputs.environment == 'production'
+    runs-on: ubuntu-latest
+    # у Settings → Environments → production задано Required reviewers:
+    # задача чекає ручного підтвердження власником продукту
     environment: production
     steps:
-      - name: Ім'я образів у нижньому регістрі
-        run: echo "IMAGE_PREFIX=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
-      - uses: appleboy/ssh-action@v1.2.5
+      - name: Розгортання на сервер
+        if: vars.DEPLOY_HOST != ''
+        uses: appleboy/ssh-action@v1.2.5
+        env:
+          IMAGE_PREFIX: ${{ needs.meta.outputs.image_prefix }}
+          IMAGE_TAG: ${{ needs.meta.outputs.tag }}
         with:
           host: ${{ vars.DEPLOY_HOST }}
           username: ${{ secrets.DEPLOY_USER }}
           key: ${{ secrets.DEPLOY_SSH_KEY }}
-          envs: IMAGE_PREFIX
+          envs: IMAGE_PREFIX,IMAGE_TAG
           script: |
             set -e
             cd /opt/fintrack
             docker compose -f docker-compose.yml -f docker-compose.prod.yml pull backend frontend
             docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --remove-orphans
             docker image prune -f
+      - name: Сервер не налаштовано
+        if: vars.DEPLOY_HOST == ''
+        run: echo "::notice::Підтверджено реліз ${{ needs.meta.outputs.tag }}; DEPLOY_HOST не задано — образи готові в GHCR"

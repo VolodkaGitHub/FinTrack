@@ -1,6 +1,8 @@
 import { defineConfig, devices } from '@playwright/test';
 
 /**
+ * Рівні моделі «Пентагон» (ЛР4): проєкт l3 — глобальна інтеграція (DEV, TEST, PRE-PROD),
+ * проєкти api, desktop, mobile — наскрізні сценарії L5 (PRE-PROD).
  * Тести запускаються проти вже піднятого стеку: `docker compose up -d --build --wait`.
  * Локально використовується встановлений Google Chrome, у CI — Chromium від Playwright.
  */
@@ -22,6 +24,7 @@ export default defineConfig({
     screenshot: 'only-on-failure',
   },
   projects: [
+    { name: 'l3', testDir: './l3' },
     { name: 'api', testMatch: /api\.spec\.ts/ },
     { name: 'desktop', testMatch: /journeys\.spec\.ts/, use: { ...devices['Desktop Chrome'], channel } },
     { name: 'mobile', testMatch: /mobile\.spec\.ts/, use: { ...devices['Pixel 7'], channel } },
