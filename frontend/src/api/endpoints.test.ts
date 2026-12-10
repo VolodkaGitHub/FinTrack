@@ -54,6 +54,7 @@ const cases: Array<[string, () => Promise<unknown>, Expected]> = [
   ['logout', () => authApi.logout('r'), { method: 'post', url: '/auth/logout', body: { refreshToken: 'r' } }],
   ['profile', () => userApi.me(), { method: 'get', url: '/users/me' }],
   ['update profile', () => userApi.update({ displayName: 'A', currency: 'USD' }), { method: 'put', url: '/users/me', body: { displayName: 'A', currency: 'USD' } }],
+  ['complete onboarding', () => userApi.completeOnboarding(), { method: 'post', url: '/users/me/onboarding' }],
   ['change password', () => userApi.changePassword({ newPassword: 'x' }), { method: 'put', url: '/users/me/password', body: { newPassword: 'x' } }],
   ['sessions', () => userApi.sessions(), { method: 'get', url: '/users/me/sessions' }],
   ['revoke session', () => userApi.revokeSession(2), { method: 'delete', url: '/users/me/sessions/2' }],

@@ -1,7 +1,9 @@
 import {
   ActionIcon,
+  Anchor,
   Badge,
   Button,
+  Collapse,
   Group,
   Menu,
   Modal,
@@ -18,7 +20,7 @@ import {
 } from '@mantine/core';
 import { DateInput } from '@mantine/dates';
 import { useForm } from '@mantine/form';
-import { modals } from '@mantine/modals';
+import { useDisclosure } from '@mantine/hooks';
 import { IconBolt, IconDots, IconEdit, IconPlayerPause, IconPlayerPlay, IconPlayerSkipForward, IconPlus, IconRepeat, IconTrash } from '@tabler/icons-react';
 import dayjs from 'dayjs';
 import { useState } from 'react';
@@ -27,7 +29,7 @@ import { useEntityMutation, useLookups, useRecurring } from '../api/hooks';
 import type { Frequency, Recurring, RecurringInput } from '../api/types';
 import { useCurrency } from '../auth/AuthContext';
 import { CategoryIcon } from '../components/CategoryIcon';
-import { EmptyState, PageHeader, SectionLoader } from '../components/common';
+import { confirmDeletion, EmptyState, PageHeader, SectionLoader } from '../components/common';
 import { categoryLabel, categoryOptions } from '../utils/categories';
 import { formatDate, formatSigned, frequencyLabel } from '../utils/format';
 
@@ -67,11 +69,9 @@ export default function RecurringPage() {
     .reduce((sum, r) => sum + r.amount * monthlyFactor(r.frequency, r.intervalCount), 0);
 
   const confirmDelete = (r: Recurring) =>
-    modals.openConfirmModal({
+    confirmDeletion({
       title: `Видалити «${r.name}»?`,
-      children: <Text size="sm">Уже створені операції залишаться в історії.</Text>,
-      labels: { confirm: 'Видалити', cancel: 'Скасувати' },
-      confirmProps: { color: 'red' },
+      message: 'Уже створені операції залишаться в історії.',
       onConfirm: () => remove.mutate(r.id),
     });
 
@@ -171,15 +171,17 @@ export default function RecurringPage() {
                       </Table.Td>
                       <Table.Td>
                         <Group gap={4} justify="flex-end" wrap="nowrap">
-                          <Button
-                            size="compact-sm"
-                            variant={r.due ? 'filled' : 'light'}
-                            leftSection={<IconBolt size={14} />}
-                            loading={apply.isPending && apply.variables === r.id}
-                            onClick={() => apply.mutate(r.id)}
-                          >
-                            Додати зараз
-                          </Button>
+                          {/* кнопка — лише коли платіж уже настав; для інших він доступний у меню */}
+                          {r.due && (
+                            <Button
+                              size="compact-sm"
+                              leftSection={<IconBolt size={14} />}
+                              loading={apply.isPending && apply.variables === r.id}
+                              onClick={() => apply.mutate(r.id)}
+                            >
+                              Додати зараз
+                            </Button>
+                          )}
                           <Menu position="bottom-end">
                             <Menu.Target>
                               <ActionIcon variant="subtle" color="gray" aria-label="Дії">
@@ -187,6 +189,11 @@ export default function RecurringPage() {
                               </ActionIcon>
                             </Menu.Target>
                             <Menu.Dropdown>
+                              {!r.due && (
+                                <Menu.Item leftSection={<IconBolt size={15} />} onClick={() => apply.mutate(r.id)}>
+                                  Додати зараз
+                                </Menu.Item>
+                              )}
                               <Menu.Item leftSection={<IconPlayerSkipForward size={15} />} onClick={() => skip.mutate(r.id)} disabled={!r.active}>
                                 Пропустити цей платіж
                               </Menu.Item>
@@ -245,6 +252,10 @@ function monthlyFactor(frequency: Frequency, interval: number): number {
 
 function RecurringForm({ recurring, onDone }: { recurring: Recurring | null; onDone: () => void }) {
   const { accounts, categories } = useLookups();
+  // додаткові поля одразу відкриті, якщо в шаблоні вони вже заповнені
+  const [advanced, { toggle: toggleAdvanced }] = useDisclosure(
+    Boolean(recurring && (recurring.intervalCount > 1 || recurring.endDate || recurring.note)),
+  );
   const form = useForm({
     initialValues: {
       name: recurring?.name ?? '',
@@ -323,11 +334,18 @@ function RecurringForm({ recurring, onDone }: { recurring: Recurring | null; onD
             allowDeselect={false}
             {...form.getInputProps('frequency')}
           />
-          <NumberInput label="Інтервал" description="Наприклад, 2 — кожні два тижні" min={1} max={365} allowDecimal={false} {...form.getInputProps('intervalCount')} />
           <DateInput label="Дата першого платежу" valueFormat="DD.MM.YYYY" withAsterisk {...form.getInputProps('startDate')} />
-          <DateInput label="Дата завершення" placeholder="Без обмеження" valueFormat="DD.MM.YYYY" clearable {...form.getInputProps('endDate')} />
         </SimpleGrid>
-        <TextInput label="Нотатка для операцій" placeholder="За замовчуванням — назва" {...form.getInputProps('note')} />
+        <Anchor component="button" type="button" size="sm" onClick={toggleAdvanced} style={{ alignSelf: 'flex-start' }}>
+          {advanced ? 'Сховати додаткові параметри' : 'Додатково: інтервал, дата завершення, нотатка'}
+        </Anchor>
+        <Collapse in={advanced}>
+          <SimpleGrid cols={{ base: 1, sm: 2 }}>
+            <NumberInput label="Інтервал" description="Наприклад, 2 — кожні два тижні" min={1} max={365} allowDecimal={false} {...form.getInputProps('intervalCount')} />
+            <DateInput label="Дата завершення" placeholder="Без обмеження" valueFormat="DD.MM.YYYY" clearable {...form.getInputProps('endDate')} />
+          </SimpleGrid>
+          <TextInput mt="sm" label="Нотатка для операцій" placeholder="За замовчуванням — назва" {...form.getInputProps('note')} />
+        </Collapse>
         <Switch
           label="Створювати операції автоматично"
           description={

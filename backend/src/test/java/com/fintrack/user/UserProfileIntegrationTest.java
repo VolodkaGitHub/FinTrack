@@ -36,6 +36,17 @@ class UserProfileIntegrationTest extends ApiTestSupport {
     }
 
     @Test
+    void onboardingIsShownToNewUserUntilCompleted() throws Exception {
+        assertThat(getJson("/api/users/me", 200).get("onboardingCompleted").asBoolean()).isFalse();
+
+        JsonNode completed = send(post("/api/users/me/onboarding"), 200);
+        assertThat(completed.get("onboardingCompleted").asBoolean()).isTrue();
+        assertThat(getJson("/api/users/me", 200).get("onboardingCompleted").asBoolean()).isTrue();
+        // повторне завершення не змінює стану
+        assertThat(send(post("/api/users/me/onboarding"), 200).get("onboardingCompleted").asBoolean()).isTrue();
+    }
+
+    @Test
     void passwordCanBeSetThenChangedWithCurrentPassword() throws Exception {
         // акаунт без пароля (як після входу через Google) може встановити пароль
         assertThat(getJson("/api/users/me", 200).get("hasPassword").asBoolean()).isFalse();

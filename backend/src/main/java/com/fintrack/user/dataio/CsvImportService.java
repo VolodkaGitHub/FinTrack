@@ -38,6 +38,8 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.YearMonth;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -108,23 +110,16 @@ public class CsvImportService {
             }
             validateReferences(row, lookups, options.createMissing(), newAccounts, newCategories);
             if (row.status == RowStatus.OK && options.skipDuplicates()) {
-                String key = row.key();
-                int count = existing.getOrDefault(key, 0);
-                if (count > 0) {
-                    existing.put(key, count - 1);
-                    row.status = RowStatus.DUPLICATE;
-                    row.message = "Така операція вже є";
-                }
+                markIfDuplicate(row, existing);
             }
         }
 
         int imported = options.dryRun() ? 0 : persist(userId, rows, lookups);
+        Map<RowStatus, Integer> counts = countByStatus(rows);
         List<ImportRowDto> dtos = rows.stream().map(ParsedRow::toDto).toList();
         return new ImportResult(options.dryRun(), decoded.encoding(), CsvParsing.delimiterName(delimiter),
                 columns.describe(headers), rows.size(),
-                (int) rows.stream().filter(r -> r.status == RowStatus.OK).count(),
-                (int) rows.stream().filter(r -> r.status == RowStatus.DUPLICATE).count(),
-                (int) rows.stream().filter(r -> r.status == RowStatus.ERROR).count(),
+                counts.get(RowStatus.OK), counts.get(RowStatus.DUPLICATE), counts.get(RowStatus.ERROR),
                 imported, List.copyOf(newAccounts), List.copyOf(newCategories), needsDefaultAccount,
                 dtos.stream().limit(PREVIEW_ROWS).toList(),
                 dtos.stream().filter(r -> r.status() == RowStatus.ERROR).limit(PREVIEW_ROWS).toList());
@@ -263,13 +258,34 @@ public class CsvImportService {
         }
     }
 
+    /** Позначає рядок дублікатом, якщо така операція вже є; кожен наявний запис «поглинає» лише один рядок файлу. */
+    private static void markIfDuplicate(ParsedRow row, Map<String, Integer> existing) {
+        String key = row.key();
+        int count = existing.getOrDefault(key, 0);
+        if (count > 0) {
+            existing.put(key, count - 1);
+            row.status = RowStatus.DUPLICATE;
+            row.message = "Така операція вже є";
+        }
+    }
+
+    private static Map<RowStatus, Integer> countByStatus(List<ParsedRow> rows) {
+        Map<RowStatus, Integer> counts = new EnumMap<>(RowStatus.class);
+        for (RowStatus status : RowStatus.values()) {
+            counts.put(status, 0);
+        }
+        rows.forEach(row -> counts.merge(row.status, 1, Integer::sum));
+        return counts;
+    }
+
     private Map<String, Integer> existingKeys(Long userId, List<ParsedRow> rows, Lookups lookups) {
-        LocalDate min = rows.stream().filter(r -> r.date != null).map(r -> r.date).min(LocalDate::compareTo).orElse(null);
-        LocalDate max = rows.stream().filter(r -> r.date != null).map(r -> r.date).max(LocalDate::compareTo).orElse(null);
+        List<LocalDate> dates = rows.stream().map(r -> r.date).filter(Objects::nonNull).toList();
         Map<String, Integer> keys = new HashMap<>();
-        if (min == null) {
+        if (dates.isEmpty()) {
             return keys;
         }
+        LocalDate min = Collections.min(dates);
+        LocalDate max = Collections.max(dates);
         for (Transaction t : transactions.findByUserIdAndOccurredOnBetweenOrderByOccurredOnAscIdAsc(userId, min, max)) {
             Account account = lookups.accountsById.get(t.getAccountId());
             String key = ParsedRow.key(t.getOccurredOn(), t.getType(), t.getAmount(),

@@ -114,6 +114,21 @@ class CsvImportIntegrationTest extends ApiTestSupport {
     }
 
     @Test
+    void fileWithoutValidDatesIsReportedWithoutDuplicateLookup() throws Exception {
+        createTx("EXPENSE", "10", LocalDate.of(2025, 2, 1), accountId("Готівка"), categoryId("Продукти"), null, null);
+        String csv = """
+                date,type,amount,note
+                вчора,EXPENSE,10,Погана дата
+                ,EXPENSE,10,Без дати
+                """;
+        JsonNode result = importCsv(csv, true, true, true);
+        assertThat(result.get("totalRows").asInt()).isEqualTo(2);
+        assertThat(result.get("errorRows").asInt()).isEqualTo(2);
+        assertThat(result.get("duplicateRows").asInt()).isZero();
+        assertThat(result.get("validRows").asInt()).isZero();
+    }
+
+    @Test
     void exportsSelectedPeriodWithSemicolonDelimiter() throws Exception {
         long cash = accountId("Готівка");
         long cafe = categoryId("Кафе та ресторани");

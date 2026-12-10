@@ -15,14 +15,13 @@ import {
   Tooltip,
 } from '@mantine/core';
 import { useForm } from '@mantine/form';
-import { modals } from '@mantine/modals';
 import { IconEdit, IconPlus, IconTrash } from '@tabler/icons-react';
 import { useState } from 'react';
 import { categoriesApi } from '../api/endpoints';
 import { useCategories, useEntityMutation } from '../api/hooks';
 import type { Category, CategoryInput, CategoryType } from '../api/types';
 import { CategoryIcon } from '../components/CategoryIcon';
-import { PageHeader, SectionLoader } from '../components/common';
+import { confirmDeletion, PageHeader, SectionLoader } from '../components/common';
 import { CATEGORY_ICONS, PALETTE } from '../components/icons';
 import { categoryTree } from '../utils/categories';
 
@@ -40,13 +39,9 @@ export default function CategoriesPage() {
   const remove = useEntityMutation('categories', (id: number) => categoriesApi.remove(id), { success: 'Категорію видалено' });
 
   const confirmDelete = (category: Category) =>
-    modals.openConfirmModal({
+    confirmDeletion({
       title: `Видалити категорію «${category.name}»?`,
-      children: (
-        <Text size="sm">Категорію, яка використовується в операціях, бюджетах чи регулярних платежах, видалити не можна.</Text>
-      ),
-      labels: { confirm: 'Видалити', cancel: 'Скасувати' },
-      confirmProps: { color: 'red' },
+      message: 'Категорію, яка використовується в операціях, бюджетах чи регулярних платежах, видалити не можна.',
       onConfirm: () => remove.mutate(category.id),
     });
 

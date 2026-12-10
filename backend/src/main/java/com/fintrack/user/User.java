@@ -23,6 +23,8 @@ public class User {
 
     public enum AuthProvider { LOCAL, GOOGLE }
 
+    public static final String DEFAULT_CURRENCY = "UAH";
+
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
@@ -44,7 +46,11 @@ public class User {
     private String googleId;
 
     @Column(nullable = false)
-    private String currency = "UAH";
+    private String currency = DEFAULT_CURRENCY;
+
+    /** Майстер першого налаштування завершено або пропущено. */
+    @Column(nullable = false)
+    private boolean onboardingCompleted;
 
     @Column(nullable = false, updatable = false)
     private Instant createdAt;

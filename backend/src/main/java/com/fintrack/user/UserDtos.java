@@ -47,10 +47,11 @@ public final class UserDtos {
     }
 
     public record UserDto(Long id, String email, String displayName, String currency, User.AuthProvider authProvider,
-                          boolean emailVerified, boolean hasPassword, Instant createdAt) {
+                          boolean emailVerified, boolean hasPassword, Instant createdAt, boolean onboardingCompleted) {
         public static UserDto from(User user) {
             return new UserDto(user.getId(), user.getEmail(), user.getDisplayName(), user.getCurrency(),
-                    user.getAuthProvider(), user.isEmailVerified(), user.getPasswordHash() != null, user.getCreatedAt());
+                    user.getAuthProvider(), user.isEmailVerified(), user.getPasswordHash() != null, user.getCreatedAt(),
+                    user.isOnboardingCompleted());
         }
     }
 

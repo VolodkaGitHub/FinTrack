@@ -12,7 +12,6 @@ import com.fintrack.common.ApiException;
 import com.fintrack.common.MoneyFormat;
 import com.fintrack.operations.transaction.TransactionRepository;
 import com.fintrack.operations.transaction.TransactionType;
-import com.fintrack.user.User;
 import com.fintrack.user.UserRepository;
 import com.fintrack.user.sync.SyncEvent;
 import lombok.RequiredArgsConstructor;
@@ -154,10 +153,9 @@ public class BudgetService {
             BudgetPeriod period = ensurePeriod(budget, month);
             opened++;
             if (period != null && period.getCarriedOver().signum() > 0) {
-                Map<Long, Category> cats = categories.mapForUser(budget.getUserId());
-                String name = cats.containsKey(budget.getCategoryId()) ? cats.get(budget.getCategoryId()).getName() : "Категорія";
+                String name = categoryName(budget, categories.mapForUser(budget.getUserId()));
                 carriedByUser.computeIfAbsent(budget.getUserId(), k -> new ArrayList<>())
-                        .add("«" + name + "» +" + MoneyFormat.format(period.getCarriedOver(), currency(budget.getUserId())));
+                        .add("«" + name + "» +" + MoneyFormat.format(period.getCarriedOver(), users.currencyOf(budget.getUserId())));
             }
         }
         carriedByUser.forEach((userId, lines) -> notifications.notify(userId, NotificationType.BUDGET_ROLLOVER,
@@ -185,16 +183,11 @@ public class BudgetService {
         YearMonth cursor = last == null ? created : YearMonth.from(last.getPeriodStart()).plusMonths(1);
         Map<Long, Category> cats = categories.mapForUser(budget.getUserId());
         while (!cursor.isAfter(month)) {
-            BigDecimal carry = BigDecimal.ZERO;
-            if (budget.isRollover() && last != null) {
-                YearMonth previous = YearMonth.from(last.getPeriodStart());
-                carry = last.available().subtract(spent(budget, previous, cats)).max(BigDecimal.ZERO);
-            }
             BudgetPeriod period = new BudgetPeriod();
             period.setBudgetId(budget.getId());
             period.setPeriodStart(cursor.atDay(1));
             period.setLimitAmount(budget.getAmount());
-            period.setCarriedOver(carry);
+            period.setCarriedOver(carryFrom(budget, last, cats));
             last = periods.save(period);
             cursor = cursor.plusMonths(1);
         }
@@ -203,15 +196,19 @@ public class BudgetService {
 
     private void recalculateCarry(Budget budget, YearMonth month, Map<Long, Category> cats) {
         periods.findByBudgetIdAndPeriodStart(budget.getId(), month.atDay(1)).ifPresent(period -> {
-            BigDecimal carry = BigDecimal.ZERO;
-            if (budget.isRollover()) {
-                YearMonth previous = month.minusMonths(1);
-                carry = periods.findByBudgetIdAndPeriodStart(budget.getId(), previous.atDay(1))
-                        .map(prev -> prev.available().subtract(spent(budget, previous, cats)).max(BigDecimal.ZERO))
-                        .orElse(BigDecimal.ZERO);
-            }
-            period.setCarriedOver(carry);
+            BudgetPeriod previous = periods.findByBudgetIdAndPeriodStart(budget.getId(), month.minusMonths(1).atDay(1))
+                    .orElse(null);
+            period.setCarriedOver(carryFrom(budget, previous, cats));
         });
+    }
+
+    /** Невикористаний залишок попереднього періоду; нуль, якщо перенесення вимкнено або періоду немає. */
+    private BigDecimal carryFrom(Budget budget, BudgetPeriod previous, Map<Long, Category> cats) {
+        if (!budget.isRollover() || previous == null) {
+            return BigDecimal.ZERO;
+        }
+        YearMonth month = YearMonth.from(previous.getPeriodStart());
+        return previous.available().subtract(spent(budget, month, cats)).max(BigDecimal.ZERO);
     }
 
     private void evaluateAlerts(Budget budget, BudgetPeriod period, YearMonth month, Map<Long, Category> cats) {
@@ -220,35 +217,49 @@ public class BudgetService {
         }
         BigDecimal available = period.available();
         BigDecimal spent = spent(budget, month, cats);
-        String name = cats.containsKey(budget.getCategoryId()) ? cats.get(budget.getCategoryId()).getName() : "Категорія";
-        String currency = currency(budget.getUserId());
-        boolean exceeded = spent.compareTo(available) > 0;
-        boolean warning = !exceeded
-                && spent.multiply(HUNDRED).compareTo(available.multiply(BigDecimal.valueOf(budget.getAlertThreshold()))) >= 0;
-        if (exceeded) {
+        if (spent.compareTo(available) > 0) {
             if (!period.isExceededNotified()) {
-                notifications.notify(budget.getUserId(), NotificationType.BUDGET_EXCEEDED,
-                        "Перевищено бюджет «" + name + "»",
-                        "Витрачено " + MoneyFormat.format(spent, currency) + " з " + MoneyFormat.format(available, currency)
-                                + " за " + MoneyFormat.month(month) + ". Перевищення: "
-                                + MoneyFormat.format(spent.subtract(available), currency) + ".");
-                period.setExceededNotified(true);
-                period.setWarningNotified(true);
+                notifyExceeded(budget, categoryName(budget, cats), month, spent, available);
             }
-        } else if (warning) {
-            period.setExceededNotified(false);
+            period.setExceededNotified(true);
+            period.setWarningNotified(true);
+        } else if (reachedThreshold(budget, spent, available)) {
             if (!period.isWarningNotified()) {
-                notifications.notify(budget.getUserId(), NotificationType.BUDGET_WARNING,
-                        "Бюджет «" + name + "» майже вичерпано",
-                        "Використано " + percent(spent, available) + "% (" + MoneyFormat.format(spent, currency) + " з "
-                                + MoneyFormat.format(available, currency) + ") за " + MoneyFormat.month(month)
-                                + ". Залишок: " + MoneyFormat.format(available.subtract(spent), currency) + ".");
-                period.setWarningNotified(true);
+                notifyWarning(budget, categoryName(budget, cats), month, spent, available);
             }
+            period.setExceededNotified(false);
+            period.setWarningNotified(true);
         } else {
             period.setWarningNotified(false);
             period.setExceededNotified(false);
         }
+    }
+
+    private void notifyExceeded(Budget budget, String name, YearMonth month, BigDecimal spent, BigDecimal available) {
+        String currency = users.currencyOf(budget.getUserId());
+        notifications.notify(budget.getUserId(), NotificationType.BUDGET_EXCEEDED,
+                "Перевищено бюджет «" + name + "»",
+                "Витрачено " + MoneyFormat.format(spent, currency) + " з " + MoneyFormat.format(available, currency)
+                        + " за " + MoneyFormat.month(month) + ". Перевищення: "
+                        + MoneyFormat.format(spent.subtract(available), currency) + ".");
+    }
+
+    private void notifyWarning(Budget budget, String name, YearMonth month, BigDecimal spent, BigDecimal available) {
+        String currency = users.currencyOf(budget.getUserId());
+        notifications.notify(budget.getUserId(), NotificationType.BUDGET_WARNING,
+                "Бюджет «" + name + "» майже вичерпано",
+                "Використано " + percent(spent, available) + "% (" + MoneyFormat.format(spent, currency) + " з "
+                        + MoneyFormat.format(available, currency) + ") за " + MoneyFormat.month(month)
+                        + ". Залишок: " + MoneyFormat.format(available.subtract(spent), currency) + ".");
+    }
+
+    private static boolean reachedThreshold(Budget budget, BigDecimal spent, BigDecimal available) {
+        return spent.multiply(HUNDRED).compareTo(available.multiply(BigDecimal.valueOf(budget.getAlertThreshold()))) >= 0;
+    }
+
+    private static String categoryName(Budget budget, Map<Long, Category> cats) {
+        Category category = cats.get(budget.getCategoryId());
+        return category != null ? category.getName() : "Категорія";
     }
 
     private BudgetStatusDto status(Budget budget, YearMonth month, Map<Long, Category> cats) {
@@ -309,7 +320,4 @@ public class BudgetService {
         return YearMonth.from(budget.getCreatedAt().atZone(clock.getZone()));
     }
 
-    private String currency(Long userId) {
-        return users.findById(userId).map(User::getCurrency).orElse("UAH");
-    }
 }

@@ -43,7 +43,11 @@ export async function registerUser(request: APIRequestContext, name = 'Олен�
   const verified = await request.post('/api/auth/verify-email', { data: { token } });
   expect(verified.ok()).toBeTruthy();
   const body = (await verified.json()) as { accessToken: string };
-  return { email, password: PASSWORD, name, accessToken: body.accessToken };
+  const account = { email, password: PASSWORD, name, accessToken: body.accessToken };
+  // майстер знайомства перевіряє окремий сценарій; тут користувач уже «налаштований»
+  const onboarding = await request.post('/api/users/me/onboarding', { headers: authHeaders(account) });
+  expect(onboarding.ok()).toBeTruthy();
+  return account;
 }
 
 export const authHeaders = (account: TestAccount) => ({ Authorization: `Bearer ${account.accessToken}` });

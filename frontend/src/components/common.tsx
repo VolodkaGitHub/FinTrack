@@ -1,4 +1,5 @@
 import { Center, Group, Loader, Paper, Stack, Text, ThemeIcon, Title } from '@mantine/core';
+import { modals } from '@mantine/modals';
 import type { ReactNode } from 'react';
 import type { TransactionType } from '../api/types';
 import { useCurrency } from '../auth/AuthContext';
@@ -38,6 +39,17 @@ export function EmptyState({ icon: Icon, title, description, action }: { icon: I
       </Stack>
     </Paper>
   );
+}
+
+/** Підтвердження видалення: однаковий вигляд і кнопки на всіх сторінках. */
+export function confirmDeletion({ title, message, onConfirm }: { title: string; message: ReactNode; onConfirm: () => void }) {
+  modals.openConfirmModal({
+    title,
+    children: <Text size="sm">{message}</Text>,
+    labels: { confirm: 'Видалити', cancel: 'Скасувати' },
+    confirmProps: { color: 'red' },
+    onConfirm,
+  });
 }
 
 export function FullScreenLoader() {

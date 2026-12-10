@@ -13,6 +13,7 @@ e2e/test-results/
 
 # Local configuration and secrets
 .env
+.claude/settings.local.json
 
 # IDE / OS
 .idea/

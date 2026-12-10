@@ -37,6 +37,8 @@ describe('TransactionsPage (REQ-1.1, REQ-1.4)', () => {
     await user.click(screen.getByRole('radio', { name: 'Витрати' }));
     await waitFor(() => expect(lastFilter()).toMatchObject({ type: 'EXPENSE' }));
 
+    // рахунок, категорія й сума — у розгортуваному блоці «Фільтри», кількість активних видно на кнопці
+    await user.click(screen.getByRole('button', { name: 'Фільтри' }));
     await user.click(screen.getByPlaceholderText('Усі рахунки'));
     await user.click(screen.getByRole('option', { name: 'Готівка' }));
     await waitFor(() => expect(lastFilter()).toMatchObject({ accountId: 1 }));
@@ -48,6 +50,7 @@ describe('TransactionsPage (REQ-1.1, REQ-1.4)', () => {
     await user.type(screen.getByPlaceholderText('Сума від'), '100');
     await user.type(screen.getByPlaceholderText('Сума до'), '500');
     await waitFor(() => expect(lastFilter()).toMatchObject({ minAmount: 100, maxAmount: 500 }));
+    expect(screen.getByRole('button', { name: 'Фільтри · 4' })).toBeInTheDocument();
 
     await user.type(screen.getByLabelText('Пошук у нотатках і категоріях'), 'кава');
     await waitFor(() => expect(lastFilter()).toMatchObject({ q: 'кава' }), { timeout: 10_000 });
@@ -96,6 +99,20 @@ describe('TransactionsPage (REQ-1.1, REQ-1.4)', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Видалити' }));
     await waitFor(() => expect(endpoints.transactionsApi.remove).toHaveBeenCalled());
     expect(endpoints.transactionsApi.remove.mock.calls[0][0]).toBe(101);
+  });
+
+  it('describes an operation without a note in the delete confirmation', async () => {
+    const user = userEvent.setup();
+    const withoutNote = { ...fx.transactions[1], note: null };
+    endpoints.transactionsApi.search.mockResolvedValue({ ...fx.transactionPage, content: [withoutNote], totalElements: 1, totalPages: 1 });
+    renderWithProviders(<TransactionsPage />);
+    await screen.findByText(/Знайдено 1 операці/);
+
+    await user.click(screen.getByRole('button', { name: 'Дії' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Видалити' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Видалити операцію?' });
+    expect(within(dialog).getByText(/^\d{2}\.\d{2}\.\d{4} · 450,50\s₴\. Дію не можна скасувати\.$/)).toBeInTheDocument();
+    endpoints.transactionsApi.search.mockResolvedValue(fx.transactionPage);
   });
 
   it('opens the form for a new operation and shows an empty result', async () => {

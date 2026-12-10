@@ -27,11 +27,18 @@ describe('BudgetsPage (REQ-2.2, REQ-2.3, REQ-2.4)', () => {
     expect(screen.getByText(/^4\s200,00\s₴$/)).toBeInTheDocument();
     expect(screen.getByText(/Залишок 500,00\s₴/)).toBeInTheDocument();
     expect(screen.getByText(/Перевищено на 200,00\s₴/)).toBeInTheDocument();
-    expect(screen.getByText(/\+500,00\s₴ перенесено/)).toBeInTheDocument();
-    expect(screen.getByText('залишок переноситься')).toBeInTheDocument();
-    expect(screen.getByText('скидається щомісяця')).toBeInTheDocument();
-    expect(screen.getByText('сповіщення з 90%')).toBeInTheDocument();
+    // перенесений залишок показано одним рядком; службові параметри (поріг, скидання) — лише у формі
+    expect(screen.getByText(/перенесено з минулого місяця/)).toBeInTheDocument();
+    expect(screen.getByText(/^500,00\s₴$/)).toBeInTheDocument();
+    expect(screen.queryByText(/сповіщення з/)).toBeNull();
     expect(endpoints.budgetsApi.list).toHaveBeenCalledWith(dayjs().format('YYYY-MM'));
+  });
+
+  it('explains rollover when nothing has been carried over yet', async () => {
+    endpoints.budgetsApi.list.mockResolvedValueOnce([{ ...fx.budgets[0], carriedOver: 0, limit: fx.budgets[0].amount }]);
+    renderWithProviders(<BudgetsPage />, { queryData: lookups });
+    expect(await screen.findByText('Невикористаний залишок перейде на наступний місяць')).toBeInTheDocument();
+    expect(screen.queryByText(/перенесено з минулого місяця/)).toBeNull();
   });
 
   it('creates a budget only for categories without one', async () => {
@@ -68,7 +75,8 @@ describe('BudgetsPage (REQ-2.2, REQ-2.3, REQ-2.4)', () => {
 
     await user.click(screen.getAllByRole('button', { name: 'Дії з бюджетом' })[1]);
     await user.click(screen.getByRole('menuitem', { name: 'Редагувати' }));
-    expect(screen.getByText('Скидається', { exact: false })).toBeInTheDocument();
+    expect(screen.getByText('Кожного місяця бюджет починається з повного ліміту.')).toBeInTheDocument();
+    expect(screen.getByText('Попередити, коли витрачено 90%')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Зберегти' }));
     await waitFor(() => expect(endpoints.budgetsApi.update).toHaveBeenCalled());
     expect(endpoints.budgetsApi.update.mock.calls[0]).toEqual([

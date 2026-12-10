@@ -64,6 +64,15 @@ export const TYPE_COLORS: Record<TransactionType, string> = {
   TRANSFER: 'blue',
 };
 
+/** Валюти обліку (профіль і майстер першого налаштування). */
+export const CURRENCIES = [
+  { value: 'UAH', label: 'UAH — гривня (₴)' },
+  { value: 'USD', label: 'USD — долар США ($)' },
+  { value: 'EUR', label: 'EUR — євро (€)' },
+  { value: 'PLN', label: 'PLN — польський злотий (zł)' },
+  { value: 'GBP', label: 'GBP — фунт стерлінгів (£)' },
+];
+
 export function frequencyLabel(frequency: Frequency, interval = 1): string {
   if (interval === 1) {
     return { DAILY: 'Щодня', WEEKLY: 'Щотижня', MONTHLY: 'Щомісяця', YEARLY: 'Щороку' }[frequency];

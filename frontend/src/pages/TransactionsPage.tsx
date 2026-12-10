@@ -2,6 +2,7 @@ import {
   ActionIcon,
   Badge,
   Button,
+  Collapse,
   Group,
   Menu,
   NumberInput,
@@ -16,9 +17,9 @@ import {
   Tooltip,
   UnstyledButton,
 } from '@mantine/core';
-import { useDebouncedValue } from '@mantine/hooks';
-import { modals } from '@mantine/modals';
+import { useDebouncedValue, useDisclosure } from '@mantine/hooks';
 import {
+  IconAdjustmentsHorizontal,
   IconArrowDown,
   IconArrowUp,
   IconDots,
@@ -37,7 +38,7 @@ import { useEntityMutation, useLookups, useTransactions } from '../api/hooks';
 import type { Transaction, TransactionFilter, TransactionType } from '../api/types';
 import { useCurrency } from '../auth/AuthContext';
 import { CategoryIcon } from '../components/CategoryIcon';
-import { Amount, EmptyState, PageHeader } from '../components/common';
+import { Amount, confirmDeletion, EmptyState, PageHeader } from '../components/common';
 import { periodFromPreset, PeriodSelect, type Period } from '../components/PeriodSelect';
 import { TransactionFormModal } from '../components/TransactionFormModal';
 import { categoryLabel, categoryOptions } from '../utils/categories';
@@ -83,7 +84,9 @@ export default function TransactionsPage() {
     setPage(1);
   };
 
-  const hasFilters = type || accountId || categoryId || minAmount !== '' || maxAmount !== '' || search;
+  const [moreFilters, { toggle: toggleMoreFilters }] = useDisclosure(false);
+  const advancedCount = [accountId, categoryId, minAmount, maxAmount].filter((value) => value !== null && value !== '').length;
+  const hasFilters = type || advancedCount > 0 || search;
   const clearFilters = () => {
     setType('');
     setAccountId(null);
@@ -98,16 +101,9 @@ export default function TransactionsPage() {
     setSort((current) => ({ by, direction: current.by === by && current.direction === 'desc' ? 'asc' : 'desc' }));
 
   const confirmDelete = (tx: Transaction) =>
-    modals.openConfirmModal({
+    confirmDeletion({
       title: 'Видалити операцію?',
-      children: (
-        <Text size="sm">
-          {formatDate(tx.date)} · {formatMoney(tx.amount, currency)}
-          {tx.note ? ` · ${tx.note}` : ''}. Дію не можна скасувати.
-        </Text>
-      ),
-      labels: { confirm: 'Видалити', cancel: 'Скасувати' },
-      confirmProps: { color: 'red' },
+      message: `${formatDate(tx.date)} · ${formatMoney(tx.amount, currency)}${tx.note ? ` · ${tx.note}` : ''}. Дію не можна скасувати.`,
       onConfirm: () => remove.mutate(tx.id),
     });
 
@@ -140,32 +136,45 @@ export default function TransactionsPage() {
             ]}
           />
         </Group>
-        <SimpleGrid cols={{ base: 1, sm: 2, lg: 5 }} spacing="sm">
+        <Group gap="sm" wrap="nowrap">
           <TextInput
+            style={{ flex: 1 }}
             placeholder="Нотатка або категорія"
             aria-label="Пошук у нотатках і категоріях"
             leftSection={<IconSearch size={16} />}
             value={search}
             onChange={(event) => resetPage(setSearch)(event.currentTarget.value)}
           />
-          <Select
-            placeholder="Усі рахунки"
-            data={accounts.map((a) => ({ value: String(a.id), label: a.name }))}
-            value={accountId}
-            onChange={resetPage(setAccountId)}
-            clearable
-          />
-          <Select
-            placeholder="Усі категорії"
-            data={categoryOptions(categories, type === 'INCOME' || type === 'EXPENSE' ? type : undefined)}
-            value={categoryId}
-            onChange={resetPage(setCategoryId)}
-            searchable
-            clearable
-          />
-          <NumberInput placeholder="Сума від" min={0} hideControls value={minAmount} onChange={resetPage(setMinAmount)} thousandSeparator=" " decimalSeparator="," />
-          <NumberInput placeholder="Сума до" min={0} hideControls value={maxAmount} onChange={resetPage(setMaxAmount)} thousandSeparator=" " decimalSeparator="," />
-        </SimpleGrid>
+          <Button
+            variant={moreFilters || advancedCount > 0 ? 'light' : 'default'}
+            leftSection={<IconAdjustmentsHorizontal size={16} />}
+            onClick={toggleMoreFilters}
+            aria-expanded={moreFilters}
+          >
+            {advancedCount > 0 ? `Фільтри · ${advancedCount}` : 'Фільтри'}
+          </Button>
+        </Group>
+        <Collapse in={moreFilters}>
+          <SimpleGrid cols={{ base: 1, sm: 2, lg: 4 }} spacing="sm" mt="sm">
+            <Select
+              placeholder="Усі рахунки"
+              data={accounts.map((a) => ({ value: String(a.id), label: a.name }))}
+              value={accountId}
+              onChange={resetPage(setAccountId)}
+              clearable
+            />
+            <Select
+              placeholder="Усі категорії"
+              data={categoryOptions(categories, type === 'INCOME' || type === 'EXPENSE' ? type : undefined)}
+              value={categoryId}
+              onChange={resetPage(setCategoryId)}
+              searchable
+              clearable
+            />
+            <NumberInput placeholder="Сума від" min={0} hideControls value={minAmount} onChange={resetPage(setMinAmount)} thousandSeparator=" " decimalSeparator="," />
+            <NumberInput placeholder="Сума до" min={0} hideControls value={maxAmount} onChange={resetPage(setMaxAmount)} thousandSeparator=" " decimalSeparator="," />
+          </SimpleGrid>
+        </Collapse>
         <Group justify="space-between" mt="sm" wrap="wrap">
           <Text size="sm" c="dimmed">
             {data ? (

@@ -66,25 +66,17 @@ public class AnalyticsService {
         Map<Long, BigDecimal> grouped = new LinkedHashMap<>();
         for (CategoryTotal row : transactions.sumByCategory(userId, type, from, to)) {
             Category category = row.getCategoryId() == null ? null : cats.get(row.getCategoryId());
-            Long key;
             if (parentId == null) {
-                key = category == null ? null : category.getParentId() != null ? category.getParentId() : category.getId();
-            } else {
-                if (category == null || !(parentId.equals(category.getId()) || parentId.equals(category.getParentId()))) {
-                    continue;
-                }
-                key = category.getId();
+                grouped.merge(topLevelId(category), row.getTotal(), BigDecimal::add);
+            } else if (belongsTo(category, parentId)) {
+                grouped.merge(category.getId(), row.getTotal(), BigDecimal::add);
             }
-            grouped.merge(key, row.getTotal(), BigDecimal::add);
         }
         BigDecimal total = grouped.values().stream().reduce(BigDecimal.ZERO, BigDecimal::add);
         List<CategoryShareDto> result = new ArrayList<>();
         grouped.forEach((categoryId, amount) -> {
             Category category = categoryId == null ? null : cats.get(categoryId);
-            String name = category == null ? "Без категорії"
-                    : parentId != null && category.getId().equals(parentId) ? category.getName() + " (без підкатегорії)"
-                    : category.getName();
-            result.add(new CategoryShareDto(categoryId, name,
+            result.add(new CategoryShareDto(categoryId, shareName(category, parentId),
                     category == null ? "dots" : category.getIcon(),
                     category == null ? "#adb5bd" : category.getColor(),
                     amount, percent(amount, total),
@@ -92,6 +84,29 @@ public class AnalyticsService {
         });
         result.sort(Comparator.comparing(CategoryShareDto::amount).reversed());
         return result;
+    }
+
+    /** Категорія верхнього рівня: підкатегорії згортаються в батьківську; null — операції без категорії. */
+    private static Long topLevelId(Category category) {
+        if (category == null) {
+            return null;
+        }
+        return category.getParentId() != null ? category.getParentId() : category.getId();
+    }
+
+    /** Чи належить категорія до деталізованої групи: сама батьківська категорія або її підкатегорія. */
+    private static boolean belongsTo(Category category, Long parentId) {
+        return category != null && (parentId.equals(category.getId()) || parentId.equals(category.getParentId()));
+    }
+
+    private static String shareName(Category category, Long parentId) {
+        if (category == null) {
+            return "Без категорії";
+        }
+        if (category.getId().equals(parentId)) {
+            return category.getName() + " (без підкатегорії)";
+        }
+        return category.getName();
     }
 
     public MonthlyDynamicsDto monthly(Long userId, YearMonth from, YearMonth to) {

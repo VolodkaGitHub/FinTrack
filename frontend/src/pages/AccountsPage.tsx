@@ -18,14 +18,13 @@ import {
   ThemeIcon,
 } from '@mantine/core';
 import { useForm } from '@mantine/form';
-import { modals } from '@mantine/modals';
 import { IconArchive, IconArrowsExchange, IconDots, IconEdit, IconPlus, IconRestore, IconTrash, IconWallet } from '@tabler/icons-react';
 import { useState } from 'react';
 import { accountsApi } from '../api/endpoints';
 import { useAccounts, useEntityMutation } from '../api/hooks';
 import type { Account, AccountInput, AccountType } from '../api/types';
 import { useCurrency } from '../auth/AuthContext';
-import { EmptyState, PageHeader, SectionLoader } from '../components/common';
+import { confirmDeletion, EmptyState, PageHeader, SectionLoader } from '../components/common';
 import { ACCOUNT_TYPE_ICONS, ACCOUNT_TYPE_LABELS, PALETTE } from '../components/icons';
 import { TransactionFormModal, type TransactionDefaults } from '../components/TransactionFormModal';
 import { formatMoney } from '../utils/format';
@@ -52,11 +51,9 @@ export default function AccountsPage() {
     });
 
   const confirmDelete = (account: Account) =>
-    modals.openConfirmModal({
+    confirmDeletion({
       title: `Видалити рахунок «${account.name}»?`,
-      children: <Text size="sm">Видалити можна лише рахунок без операцій. Рахунок з історією краще архівувати.</Text>,
-      labels: { confirm: 'Видалити', cancel: 'Скасувати' },
-      confirmProps: { color: 'red' },
+      message: 'Видалити можна лише рахунок без операцій. Рахунок з історією краще архівувати.',
       onConfirm: () => remove.mutate(account.id),
     });
 

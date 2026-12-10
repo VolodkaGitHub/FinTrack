@@ -8,6 +8,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router';
 import { errorCode, errorMessage } from '../../api/client';
 import { authApi } from '../../api/endpoints';
 import { useAuth } from '../../auth/AuthContext';
+import { useAsyncAction } from '../../hooks/useAsyncAction';
 import { AuthLayout } from './AuthLayout';
 
 const OAUTH_ERRORS: Record<string, string> = {
@@ -21,7 +22,6 @@ export default function LoginPage() {
   const [params] = useSearchParams();
   const [error, setError] = useState<string | null>(params.get('error') ? (OAUTH_ERRORS[params.get('error')!] ?? OAUTH_ERRORS.oauth) : null);
   const [unverified, setUnverified] = useState(false);
-  const [loading, setLoading] = useState(false);
   const providers = useQuery({ queryKey: ['auth-providers'], queryFn: authApi.providers, staleTime: Infinity });
 
   const form = useForm({
@@ -32,20 +32,19 @@ export default function LoginPage() {
     },
   });
 
-  const submit = form.onSubmit(async ({ email, password }) => {
-    setLoading(true);
-    setError(null);
-    setUnverified(false);
-    try {
+  const signIn = useAsyncAction(
+    async ({ email, password }: typeof form.values) => {
+      setError(null);
+      setUnverified(false);
       await login(email, password);
       navigate('/', { replace: true });
-    } catch (e) {
+    },
+    (e) => {
       setUnverified(errorCode(e) === 'EMAIL_NOT_VERIFIED');
       setError(errorMessage(e));
-    } finally {
-      setLoading(false);
-    }
-  });
+    },
+  );
+  const submit = form.onSubmit((values) => void signIn.run(values));
 
   const resend = async () => {
     await authApi.resendVerification(form.values.email).catch(() => undefined);
@@ -68,7 +67,7 @@ export default function LoginPage() {
           )}
           <TextInput label="Email" placeholder="you@example.com" autoComplete="email" {...form.getInputProps('email')} />
           <PasswordInput label="Пароль" autoComplete="current-password" {...form.getInputProps('password')} />
-          <Button type="submit" loading={loading} fullWidth mt="xs">
+          <Button type="submit" loading={signIn.loading} fullWidth mt="xs">
             Увійти
           </Button>
         </Stack>

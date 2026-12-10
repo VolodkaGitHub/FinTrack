@@ -38,9 +38,13 @@ describe('RecurringPage (REQ-1.3)', () => {
     renderWithProviders(<RecurringPage />);
     await screen.findByText('Комуналка');
 
-    await user.click(screen.getAllByRole('button', { name: 'Додати зараз' })[1]);
+    // кнопка є лише в рядку платежу, час якого настав; для інших дія доступна в меню
+    await user.click(screen.getByRole('button', { name: 'Додати зараз' }));
     await waitFor(() => expect(endpoints.recurringApi.apply).toHaveBeenCalled());
     expect(endpoints.recurringApi.apply.mock.calls[0][0]).toBe(301);
+    await rowMenu(user, 0, 'Додати зараз');
+    await waitFor(() => expect(endpoints.recurringApi.apply).toHaveBeenCalledTimes(2));
+    expect(endpoints.recurringApi.apply.mock.calls[1][0]).toBe(300);
 
     await rowMenu(user, 1, 'Пропустити цей платіж');
     await waitFor(() => expect(endpoints.recurringApi.skip).toHaveBeenCalled());
@@ -59,6 +63,18 @@ describe('RecurringPage (REQ-1.3)', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Видалити «Netflix»?' });
     await user.click(within(dialog).getByRole('button', { name: 'Видалити' }));
     await waitFor(() => expect(endpoints.recurringApi.remove).toHaveBeenCalled());
+  });
+
+  it('shows progress only on the payment being added', async () => {
+    const user = userEvent.setup();
+    endpoints.recurringApi.apply.mockImplementationOnce(() => new Promise<never>(() => undefined));
+    renderWithProviders(<RecurringPage />);
+    await screen.findByText('Комуналка');
+
+    const addNow = screen.getByRole('button', { name: 'Додати зараз' });
+    await user.click(addNow);
+    await waitFor(() => expect(addNow).toHaveAttribute('data-loading', 'true'));
+    expect(endpoints.recurringApi.apply.mock.calls[0][0]).toBe(301);
   });
 
   it('creates a recurring income on a custom schedule', async () => {
@@ -81,6 +97,8 @@ describe('RecurringPage (REQ-1.3)', () => {
     await user.click(screen.getByRole('option', { name: 'Зарплата' }));
     await user.click(screen.getByLabelText('Періодичність', { selector: 'input' }));
     await user.click(screen.getByRole('option', { name: 'Щотижня' }));
+    // рідко потрібні поля сховано під «Додатково»
+    await user.click(screen.getByRole('button', { name: /^Додатково/ }));
     await user.clear(screen.getByLabelText('Інтервал'));
     await user.type(screen.getByLabelText('Інтервал'), '2');
     await user.click(screen.getByLabelText(/Створювати операції автоматично/));

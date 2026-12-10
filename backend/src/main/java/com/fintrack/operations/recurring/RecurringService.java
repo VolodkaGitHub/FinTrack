@@ -16,7 +16,6 @@ import com.fintrack.operations.transaction.Transaction;
 import com.fintrack.operations.transaction.TransactionDtos.TransactionDto;
 import com.fintrack.operations.transaction.TransactionService;
 import com.fintrack.operations.transaction.TransactionType;
-import com.fintrack.user.User;
 import com.fintrack.user.UserRepository;
 import com.fintrack.user.sync.SyncEvent;
 import lombok.RequiredArgsConstructor;
@@ -88,7 +87,7 @@ public class RecurringService {
         apply(userId, template, request);
         LocalDate today = LocalDate.now(clock);
         if (scheduleChanged) {
-            template.setNextDate(firstOnOrAfter(template, today));
+            template.setNextDate(template.firstOnOrAfter(template.getStartDate(), today));
             template.setRemindedFor(null);
         }
         recurring.saveAndFlush(template);
@@ -131,15 +130,10 @@ public class RecurringService {
     public List<UpcomingPayment> upcoming(Long userId, LocalDate from, LocalDate to) {
         List<UpcomingPayment> result = new ArrayList<>();
         for (RecurringTransaction template : recurring.findByUserIdAndActiveTrue(userId)) {
-            LocalDate date = template.getNextDate();
-            if (date.isBefore(from)) {
-                if (!template.isAutoCreate()) {
-                    result.add(payment(template, date, true));
-                }
-                while (date.isBefore(from)) {
-                    date = template.following(date);
-                }
+            if (template.getNextDate().isBefore(from) && !template.isAutoCreate()) {
+                result.add(payment(template, template.getNextDate(), true));
             }
+            LocalDate date = template.firstOnOrAfter(template.getNextDate(), from);
             int guard = 0;
             while (!date.isAfter(to) && !template.isFinishedAt(date) && guard++ < 400) {
                 result.add(payment(template, date, false));
@@ -173,7 +167,7 @@ public class RecurringService {
             return generateDue(template, today);
         }
         if (!template.getNextDate().equals(template.getRemindedFor())) {
-            String currency = currency(template.getUserId());
+            String currency = users.currencyOf(template.getUserId());
             notifications.notify(template.getUserId(), NotificationType.RECURRING_DUE,
                     "Час сплатити: " + template.getName(),
                     "Регулярний платіж «" + template.getName() + "» на суму " + MoneyFormat.format(template.getAmount(), currency)
@@ -202,7 +196,7 @@ public class RecurringService {
             advance(template);
         }
         if (count > 0) {
-            String currency = currency(template.getUserId());
+            String currency = users.currencyOf(template.getUserId());
             String sign = template.getType() == TransactionType.INCOME ? "+" : "−";
             String message = count == 1
                     ? "Автоматично записано " + sign + MoneyFormat.format(total, currency) + " за " + DATE.format(lastDate) + "."
@@ -222,14 +216,6 @@ public class RecurringService {
         if (template.isFinishedAt(next)) {
             template.setActive(false);
         }
-    }
-
-    private static LocalDate firstOnOrAfter(RecurringTransaction template, LocalDate date) {
-        LocalDate current = template.getStartDate();
-        while (current.isBefore(date)) {
-            current = template.following(current);
-        }
-        return current;
     }
 
     private void apply(Long userId, RecurringTransaction template, RecurringRequest request) {
@@ -274,9 +260,5 @@ public class RecurringService {
     private RecurringTransaction require(Long userId, Long id) {
         return recurring.findByIdAndUserId(id, userId)
                 .orElseThrow(() -> ApiException.notFound("Регулярну операцію не знайдено"));
-    }
-
-    private String currency(Long userId) {
-        return users.findById(userId).map(User::getCurrency).orElse("UAH");
     }
 }

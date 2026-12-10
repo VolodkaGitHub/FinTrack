@@ -18,7 +18,7 @@ async function addOperation(page: Page, amount: string, category: string, note: 
   await expect(dialog).toBeHidden();
 }
 
-test('реєстрація з підтвердженням пошти, вихід і повторний вхід (REQ-4.1)', async ({ page, request }) => {
+test('реєстрація з підтвердженням пошти, онбординг, вихід і повторний вхід (REQ-4.1)', async ({ page, request }) => {
   const email = uniqueEmail('ui');
   await page.goto('/register');
   await page.getByLabel('Ім’я').fill('Тарас');
@@ -29,7 +29,20 @@ test('реєстрація з підтвердженням пошти, вихі�
   await expect(page.getByText('Підтвердіть email')).toBeVisible();
 
   await page.goto(await confirmationLink(request, email));
-  await expect(page.getByText('Вітаємо, Тарас!')).toBeVisible();
+
+  // майстер першого налаштування: валюта → залишки на рахунках → перший бюджет → підказки
+  const wizard = page.getByRole('dialog', { name: 'Знайомство з FinTrack' });
+  await expect(wizard.getByText('Вітаємо, Тарас!')).toBeVisible();
+  await wizard.getByRole('button', { name: 'Далі' }).click();
+  await wizard.getByLabel('Банківська картка').fill('12000');
+  await wizard.getByRole('button', { name: 'Далі' }).click();
+  await wizard.getByLabel('Ліміт на місяць').fill('6000');
+  await wizard.getByRole('button', { name: 'Далі' }).click();
+  await expect(wizard.getByText('Усе готово!')).toBeVisible();
+  await wizard.getByRole('button', { name: 'Почати користуватися' }).click();
+  await expect(wizard).toBeHidden();
+  await expect(page.getByText(/12\s000,00/).first()).toBeVisible();
+  await expect(page.getByText(/0,00\s₴\s\/\s6\s000,00\s₴/)).toBeVisible();
 
   await page.getByRole('button', { name: 'Меню користувача' }).click();
   await page.getByRole('menuitem', { name: 'Вийти' }).click();
@@ -38,6 +51,8 @@ test('реєстрація з підтвердженням пошти, вихі�
   await page.getByLabel('Пароль', { exact: true }).fill('secret123');
   await page.getByRole('button', { name: 'Увійти' }).click();
   await expect(page.getByText('Вітаємо, Тарас!')).toBeVisible();
+  // знайомство пройдено — після повторного входу майстер не з’являється
+  await expect(page.getByRole('dialog', { name: 'Знайомство з FinTrack' })).toHaveCount(0);
 });
 
 test('витрата зменшує залишок бюджету й надсилає сповіщення (REQ-1.1, REQ-2.2, REQ-2.3)', async ({ page, request }) => {
@@ -86,7 +101,7 @@ test('зміни з телефону миттєво з’являються на
 test('доступ захищено PIN-кодом (REQ-4.4)', async ({ page, request }) => {
   const account = await registerUser(request);
   await signIn(page, account);
-  await page.goto('/settings');
+  await page.goto('/settings?tab=security');
   const pins = page.locator('.mantine-PinInput-input');
   await pins.nth(0).click();
   await page.keyboard.type('2580');
@@ -135,6 +150,7 @@ test('звіти PDF/Excel та експорт CSV завантажуються 
   }
 
   await page.getByRole('link', { name: 'Налаштування', exact: true }).click();
+  await page.getByRole('tab', { name: 'Дані' }).click();
   const [csv] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Завантажити CSV' }).click()]);
   expect(csv.suggestedFilename()).toMatch(/^fintrack-transactions_.+\.csv$/);
   const text = (await readFile((await csv.path())!)).toString('utf8');
@@ -145,7 +161,7 @@ test('звіти PDF/Excel та експорт CSV завантажуються 
 test('імпорт банківської виписки з попереднім переглядом (REQ-4.3)', async ({ page, request }) => {
   const account = await registerUser(request);
   await signIn(page, account);
-  await page.goto('/settings');
+  await page.goto('/settings?tab=data');
   const date = kyivDate('ua');
   const csv = `Дата;Сума;Опис\n${date};-1 250,40;Сільпо\n${date};500,00;Повернення боргу\n`;
   await page.locator('input[type="file"]').setInputFiles({ name: 'bank.csv', mimeType: 'text/csv', buffer: Buffer.from(csv, 'utf8') });

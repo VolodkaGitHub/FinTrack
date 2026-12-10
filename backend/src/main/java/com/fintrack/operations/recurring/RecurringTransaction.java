@@ -87,4 +87,13 @@ public class RecurringTransaction {
     public boolean isFinishedAt(LocalDate date) {
         return endDate != null && date.isAfter(endDate);
     }
+
+    /** Перша дата розкладу, починаючи від start, яка не раніша за date. */
+    public LocalDate firstOnOrAfter(LocalDate start, LocalDate date) {
+        LocalDate current = start;
+        while (current.isBefore(date)) {
+            current = following(current);
+        }
+        return current;
+    }
 }

@@ -72,6 +72,25 @@ class ForecastIntegrationTest extends ApiTestSupport {
     }
 
     @Test
+    void recurringIncomeRaisesProjectedBalanceOnItsDay() throws Exception {
+        postJson("/api/recurring", body("name", "Аванс", "type", "INCOME", "amount", "5000", "accountId", card,
+                "categoryId", categoryId("Зарплата"), "frequency", "MONTHLY", "intervalCount", 1,
+                "startDate", "2025-04-22", "autoCreate", true), 201);
+
+        JsonNode forecast = getJson("/api/analytics/forecast", 200);
+
+        assertThat(decimal(forecast, "recurringIncome")).isEqualByComparingTo("5000");
+        assertThat(decimal(forecast, "recurringExpense")).isEqualByComparingTo("250");
+        assertThat(texts(forecast.get("upcoming"), "name")).containsExactly("Інтернет", "Аванс");
+        assertThat(decimal(forecast, "projectedIncome")).isEqualByComparingTo("6000");
+        assertThat(decimal(forecast, "projectedEndBalance")).isEqualByComparingTo("22178.80");
+        // 22 квітня: +5000 регулярного доходу мінус середня денна витрата 23,56
+        JsonNode series = forecast.get("series");
+        assertThat(series.get(21).get("projected").decimalValue().subtract(series.get(20).get("projected").decimalValue()))
+                .isEqualByComparingTo("4976.44");
+    }
+
+    @Test
     void lastDayOfMonthHasNoProjection() throws Exception {
         clock.setDate(LocalDate.of(2025, 4, 30));
         JsonNode forecast = getJson("/api/analytics/forecast", 200);

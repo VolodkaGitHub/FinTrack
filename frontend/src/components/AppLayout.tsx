@@ -37,6 +37,7 @@ import { useLock } from '../lock/LockProvider';
 import { useSyncStatus } from '../sync/SyncProvider';
 import { SectionLoader } from './common';
 import { NotificationBell } from './NotificationBell';
+import { OnboardingWizard } from './OnboardingWizard';
 import { TransactionFormModal } from './TransactionFormModal';
 
 const NAV = [
@@ -70,7 +71,7 @@ function SyncIndicator() {
   }[status];
   return (
     <Tooltip label={config.hint} withArrow>
-      <Badge variant="dot" color={config.color} visibleFrom="md" size="lg" radius="sm">
+      <Badge variant="dot" color={config.color} visibleFrom="md" size="md" radius="sm" tt="none" fw={500}>
         {config.label}
       </Badge>
     </Tooltip>
@@ -181,6 +182,7 @@ export function AppLayout() {
       </AppShell.Main>
 
       <TransactionFormModal opened={txOpened} onClose={() => setTxOpened(false)} />
+      {user && !user.onboardingCompleted && <OnboardingWizard user={user} />}
     </AppShell>
   );
 }

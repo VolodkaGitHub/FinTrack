@@ -19,6 +19,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -53,6 +54,16 @@ public class UserController {
         User user = load(userId);
         user.setDisplayName(request.displayName().trim());
         user.setCurrency(request.currency());
+        events.publishEvent(SyncEvent.of(userId, "user", "updated", userId));
+        return UserDto.from(user);
+    }
+
+    /** Онбординг: майстер першого налаштування завершено або пропущено — більше не показувати. */
+    @PostMapping("/onboarding")
+    @Transactional
+    public UserDto completeOnboarding(@CurrentUser Long userId) {
+        User user = load(userId);
+        user.setOnboardingCompleted(true);
         events.publishEvent(SyncEvent.of(userId, "user", "updated", userId));
         return UserDto.from(user);
     }

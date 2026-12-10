@@ -6,12 +6,12 @@ import { useState } from 'react';
 import { Link } from 'react-router';
 import { errorMessage, fieldErrors } from '../../api/client';
 import { authApi } from '../../api/endpoints';
+import { useAsyncAction } from '../../hooks/useAsyncAction';
 import { AuthLayout } from './AuthLayout';
 
 export default function RegisterPage() {
   const [sentTo, setSentTo] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
 
   const form = useForm({
     initialValues: { displayName: '', email: '', password: '', confirm: '' },
@@ -24,19 +24,18 @@ export default function RegisterPage() {
     },
   });
 
-  const submit = form.onSubmit(async ({ displayName, email, password }) => {
-    setLoading(true);
-    setError(null);
-    try {
+  const register = useAsyncAction(
+    async ({ displayName, email, password }: typeof form.values) => {
+      setError(null);
       await authApi.register({ displayName: displayName.trim(), email: email.trim(), password });
       setSentTo(email.trim());
-    } catch (e) {
+    },
+    (e) => {
       form.setErrors(fieldErrors(e));
       setError(errorMessage(e));
-    } finally {
-      setLoading(false);
-    }
-  });
+    },
+  );
+  const submit = form.onSubmit((values) => void register.run(values));
 
   if (sentTo) {
     return (
@@ -80,7 +79,7 @@ export default function RegisterPage() {
           <TextInput label="Email" placeholder="you@example.com" autoComplete="email" {...form.getInputProps('email')} />
           <PasswordInput label="Пароль" description="Щонайменше 8 символів, літери та цифри" autoComplete="new-password" {...form.getInputProps('password')} />
           <PasswordInput label="Повторіть пароль" autoComplete="new-password" {...form.getInputProps('confirm')} />
-          <Button type="submit" loading={loading} fullWidth mt="xs">
+          <Button type="submit" loading={register.loading} fullWidth mt="xs">
             Зареєструватися
           </Button>
         </Stack>

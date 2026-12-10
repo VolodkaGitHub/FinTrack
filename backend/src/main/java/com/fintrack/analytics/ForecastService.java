@@ -49,76 +49,65 @@ public class ForecastService {
     public ForecastDto forecast(Long userId) {
         LocalDate today = LocalDate.now(clock);
         YearMonth month = YearMonth.from(today);
-        LocalDate start = month.atDay(1);
         LocalDate end = month.atEndOfMonth();
         int daysInMonth = month.lengthOfMonth();
         int elapsed = today.getDayOfMonth();
         int left = daysInMonth - elapsed;
 
         BigDecimal balanceToday = balances.totalBalance(userId, today);
-
-        Map<LocalDate, BigDecimal> dailyNet = new HashMap<>();
-        BigDecimal incomeToDate = BigDecimal.ZERO;
-        BigDecimal expenseToDate = BigDecimal.ZERO;
-        BigDecimal plannedIncome = BigDecimal.ZERO;
-        BigDecimal plannedExpense = BigDecimal.ZERO;
-        for (DailyTotal row : transactions.sumByDay(userId, TransactionType.TRANSFER, start, end)) {
-            boolean income = row.getTxType() == TransactionType.INCOME;
-            dailyNet.merge(row.getOccurredOn(), income ? row.getTotal() : row.getTotal().negate(), BigDecimal::add);
-            boolean past = !row.getOccurredOn().isAfter(today);
-            if (income && past) {
-                incomeToDate = incomeToDate.add(row.getTotal());
-            } else if (income) {
-                plannedIncome = plannedIncome.add(row.getTotal());
-            } else if (past) {
-                expenseToDate = expenseToDate.add(row.getTotal());
-            } else {
-                plannedExpense = plannedExpense.add(row.getTotal());
-            }
-        }
-
+        MonthTotals totals = monthTotals(userId, month.atDay(1), end, today);
+        RecurringOutlook outlook = recurringOutlook(userId, today, end);
         BigDecimal dailyRate = averageDailyExpense(userId, month, today, elapsed, daysInMonth);
 
-        List<UpcomingPayment> upcoming = left > 0 ? recurring.upcoming(userId, today.plusDays(1), end) : List.of();
-        Map<LocalDate, BigDecimal> recurringByDay = new HashMap<>();
-        BigDecimal recurringIncome = BigDecimal.ZERO;
-        BigDecimal recurringExpense = BigDecimal.ZERO;
-        for (UpcomingPayment payment : upcoming) {
-            LocalDate date = payment.date().isAfter(today) ? payment.date() : today.plusDays(1);
-            boolean income = payment.type() == TransactionType.INCOME;
-            recurringByDay.merge(date, income ? payment.amount() : payment.amount().negate(), BigDecimal::add);
-            if (income) {
-                recurringIncome = recurringIncome.add(payment.amount());
-            } else {
-                recurringExpense = recurringExpense.add(payment.amount());
-            }
-        }
-
         BigDecimal variableProjection = dailyRate.multiply(BigDecimal.valueOf(left)).setScale(2, RoundingMode.HALF_UP);
-        BigDecimal projectedEnd = balanceToday.add(plannedIncome).subtract(plannedExpense)
-                .add(recurringIncome).subtract(recurringExpense).subtract(variableProjection);
+        BigDecimal projectedEnd = balanceToday.add(totals.plannedIncome).subtract(totals.plannedExpense)
+                .add(outlook.income).subtract(outlook.expense).subtract(variableProjection);
 
+        return new ForecastDto(today, end, daysInMonth, elapsed, left, balanceToday, totals.incomeToDate, totals.expenseToDate,
+                dailyRate, totals.plannedIncome, totals.plannedExpense, outlook.income, outlook.expense,
+                totals.incomeToDate.add(totals.plannedIncome).add(outlook.income),
+                totals.expenseToDate.add(totals.plannedExpense).add(outlook.expense).add(variableProjection),
+                projectedEnd.setScale(2, RoundingMode.HALF_UP), outlook.payments,
+                series(month, today, balanceToday, totals, outlook, dailyRate));
+    }
+
+    private MonthTotals monthTotals(Long userId, LocalDate start, LocalDate end, LocalDate today) {
+        MonthTotals totals = new MonthTotals();
+        for (DailyTotal row : transactions.sumByDay(userId, TransactionType.TRANSFER, start, end)) {
+            totals.add(row.getOccurredOn(), row.getTxType() == TransactionType.INCOME, row.getTotal(), today);
+        }
+        return totals;
+    }
+
+    private RecurringOutlook recurringOutlook(Long userId, LocalDate today, LocalDate end) {
+        List<UpcomingPayment> upcoming = today.isBefore(end) ? recurring.upcoming(userId, today.plusDays(1), end) : List.of();
+        RecurringOutlook outlook = new RecurringOutlook(upcoming);
+        for (UpcomingPayment payment : upcoming) {
+            // прострочений ручний платіж очікується найближчого дня
+            LocalDate date = payment.date().isAfter(today) ? payment.date() : today.plusDays(1);
+            outlook.add(date, payment.type() == TransactionType.INCOME, payment.amount());
+        }
+        return outlook;
+    }
+
+    /** Фактичний баланс по днях до сьогодні та прогнозований — після. */
+    private static List<ForecastPoint> series(YearMonth month, LocalDate today, BigDecimal balanceToday,
+                                              MonthTotals totals, RecurringOutlook outlook, BigDecimal dailyRate) {
         List<ForecastPoint> series = new ArrayList<>();
-        BigDecimal running = balanceToday.subtract(incomeToDate.subtract(expenseToDate));
+        BigDecimal running = balanceToday.subtract(totals.incomeToDate.subtract(totals.expenseToDate));
         BigDecimal projected = balanceToday;
-        for (int day = 1; day <= daysInMonth; day++) {
+        for (int day = 1; day <= month.lengthOfMonth(); day++) {
             LocalDate date = month.atDay(day);
+            BigDecimal net = totals.netByDay.getOrDefault(date, BigDecimal.ZERO);
             if (!date.isAfter(today)) {
-                running = running.add(dailyNet.getOrDefault(date, BigDecimal.ZERO));
+                running = running.add(net);
                 series.add(new ForecastPoint(date, running, date.equals(today) ? running : null));
             } else {
-                projected = projected.add(dailyNet.getOrDefault(date, BigDecimal.ZERO))
-                        .add(recurringByDay.getOrDefault(date, BigDecimal.ZERO))
-                        .subtract(dailyRate);
+                projected = projected.add(net).add(outlook.netByDay.getOrDefault(date, BigDecimal.ZERO)).subtract(dailyRate);
                 series.add(new ForecastPoint(date, null, projected.setScale(2, RoundingMode.HALF_UP)));
             }
         }
-
-        return new ForecastDto(today, end, daysInMonth, elapsed, left, balanceToday, incomeToDate, expenseToDate,
-                dailyRate, plannedIncome, plannedExpense, recurringIncome, recurringExpense,
-                incomeToDate.add(plannedIncome).add(recurringIncome),
-                expenseToDate.add(plannedExpense).add(recurringExpense).add(variableProjection),
-                projectedEnd.setScale(2, RoundingMode.HALF_UP), upcoming, series);
+        return series;
     }
 
     private BigDecimal averageDailyExpense(Long userId, YearMonth month, LocalDate today, int elapsed, int daysInMonth) {
@@ -145,5 +134,49 @@ public class ForecastService {
 
     private static BigDecimal nz(BigDecimal value) {
         return value == null ? BigDecimal.ZERO : value;
+    }
+
+    /** Операції поточного місяця: уже проведені (до сьогодні включно) та внесені наперед. */
+    private static final class MonthTotals {
+        private final Map<LocalDate, BigDecimal> netByDay = new HashMap<>();
+        private BigDecimal incomeToDate = BigDecimal.ZERO;
+        private BigDecimal expenseToDate = BigDecimal.ZERO;
+        private BigDecimal plannedIncome = BigDecimal.ZERO;
+        private BigDecimal plannedExpense = BigDecimal.ZERO;
+
+        void add(LocalDate date, boolean income, BigDecimal amount, LocalDate today) {
+            netByDay.merge(date, income ? amount : amount.negate(), BigDecimal::add);
+            boolean past = !date.isAfter(today);
+            if (income && past) {
+                incomeToDate = incomeToDate.add(amount);
+            } else if (income) {
+                plannedIncome = plannedIncome.add(amount);
+            } else if (past) {
+                expenseToDate = expenseToDate.add(amount);
+            } else {
+                plannedExpense = plannedExpense.add(amount);
+            }
+        }
+    }
+
+    /** Регулярні платежі, очікувані до кінця місяця. */
+    private static final class RecurringOutlook {
+        private final List<UpcomingPayment> payments;
+        private final Map<LocalDate, BigDecimal> netByDay = new HashMap<>();
+        private BigDecimal income = BigDecimal.ZERO;
+        private BigDecimal expense = BigDecimal.ZERO;
+
+        RecurringOutlook(List<UpcomingPayment> payments) {
+            this.payments = payments;
+        }
+
+        void add(LocalDate date, boolean isIncome, BigDecimal amount) {
+            netByDay.merge(date, isIncome ? amount : amount.negate(), BigDecimal::add);
+            if (isIncome) {
+                income = income.add(amount);
+            } else {
+                expense = expense.add(amount);
+            }
+        }
     }
 }

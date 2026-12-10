@@ -18,8 +18,7 @@ import {
 } from '@mantine/core';
 import { MonthPickerInput } from '@mantine/dates';
 import { useForm } from '@mantine/form';
-import { modals } from '@mantine/modals';
-import { IconArrowForward, IconDots, IconEdit, IconPigMoney, IconPlus, IconRotate, IconTrash } from '@tabler/icons-react';
+import { IconDots, IconEdit, IconPigMoney, IconPlus, IconTrash } from '@tabler/icons-react';
 import dayjs from 'dayjs';
 import { useState } from 'react';
 import { budgetsApi } from '../api/endpoints';
@@ -27,7 +26,7 @@ import { useBudgets, useEntityMutation, useLookups } from '../api/hooks';
 import type { BudgetInput, BudgetStatus } from '../api/types';
 import { useCurrency } from '../auth/AuthContext';
 import { CategoryIcon } from '../components/CategoryIcon';
-import { EmptyState, PageHeader, SectionLoader } from '../components/common';
+import { confirmDeletion, EmptyState, PageHeader, SectionLoader } from '../components/common';
 import { categoryOptions } from '../utils/categories';
 import { formatMonth, formatMoney } from '../utils/format';
 
@@ -55,11 +54,9 @@ export default function BudgetsPage() {
   const totalPercent = totals.available > 0 ? (totals.spent / totals.available) * 100 : 0;
 
   const confirmDelete = (budget: BudgetStatus) =>
-    modals.openConfirmModal({
+    confirmDeletion({
       title: `Видалити бюджет «${categoryById.get(budget.categoryId)?.name ?? ''}»?`,
-      children: <Text size="sm">Історія витрат залишиться, буде видалено лише ліміт.</Text>,
-      labels: { confirm: 'Видалити', cancel: 'Скасувати' },
-      confirmProps: { color: 'red' },
+      message: 'Історія витрат залишиться, буде видалено лише ліміт.',
       onConfirm: () => remove.mutate(budget.id),
     });
 
@@ -162,22 +159,20 @@ export default function BudgetsPage() {
                         : `Залишок ${formatMoney(budget.remaining, currency)}`}
                     </Text>
                   </Group>
-                  <Group gap={6} mt="sm">
-                    <Badge variant="outline" color="gray" size="sm">
-                      ліміт {formatMoney(budget.limit, currency)}
-                    </Badge>
-                    {budget.carriedOver > 0 && (
-                      <Badge variant="light" color="grape" size="sm" leftSection={<IconArrowForward size={12} />}>
-                        +{formatMoney(budget.carriedOver, currency)} перенесено
-                      </Badge>
-                    )}
-                    <Badge variant="light" color={budget.rollover ? 'grape' : 'gray'} size="sm" leftSection={budget.rollover ? <IconArrowForward size={12} /> : <IconRotate size={12} />}>
-                      {budget.rollover ? 'залишок переноситься' : 'скидається щомісяця'}
-                    </Badge>
-                    <Badge variant="light" color="orange" size="sm">
-                      сповіщення з {budget.alertThreshold}%
-                    </Badge>
-                  </Group>
+                  {budget.carriedOver > 0 ? (
+                    <Text size="xs" c="dimmed" mt="xs">
+                      Ліміт {formatMoney(budget.limit, currency)} + перенесено з минулого місяця{' '}
+                      <Text span c="grape" fw={600}>
+                        {formatMoney(budget.carriedOver, currency)}
+                      </Text>
+                    </Text>
+                  ) : (
+                    budget.rollover && (
+                      <Text size="xs" c="dimmed" mt="xs">
+                        Невикористаний залишок перейде на наступний місяць
+                      </Text>
+                    )
+                  )}
                 </Paper>
               );
             })}

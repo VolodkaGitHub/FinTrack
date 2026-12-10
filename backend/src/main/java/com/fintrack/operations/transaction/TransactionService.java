@@ -91,15 +91,8 @@ public class TransactionService {
 
     public TransactionDto create(Long userId, TransactionRequest request) {
         Transaction transaction = new Transaction();
-        transaction.setUserId(userId);
-        Instant now = clock.instant();
-        transaction.setCreatedAt(now);
-        transaction.setUpdatedAt(now);
         apply(userId, transaction, request);
-        transactions.save(transaction);
-        meterRegistry.counter("fintrack.transactions", "type", transaction.getType().name(), "source", "manual").increment();
-        afterChange(userId, null, transaction, "created");
-        return TransactionDto.from(transaction);
+        return TransactionDto.from(saveNew(userId, transaction, "manual"));
     }
 
     public TransactionDto update(Long userId, Long id, TransactionRequest request) {
@@ -125,8 +118,6 @@ public class TransactionService {
     public Transaction recordRecurring(Long userId, TransactionType type, BigDecimal amount, LocalDate date,
                                        Long accountId, Long categoryId, String note, Long recurringId, String source) {
         Transaction transaction = new Transaction();
-        Instant now = clock.instant();
-        transaction.setUserId(userId);
         transaction.setType(type);
         transaction.setAmount(amount.setScale(2, RoundingMode.HALF_UP));
         transaction.setOccurredOn(date);
@@ -134,10 +125,17 @@ public class TransactionService {
         transaction.setCategoryId(categoryId);
         transaction.setNote(note);
         transaction.setRecurringId(recurringId);
+        return saveNew(userId, transaction, source);
+    }
+
+    /** Збереження нової операції: власник, позначки часу, метрика джерела та перерахунок бюджетів. */
+    private Transaction saveNew(Long userId, Transaction transaction, String source) {
+        Instant now = clock.instant();
+        transaction.setUserId(userId);
         transaction.setCreatedAt(now);
         transaction.setUpdatedAt(now);
         transactions.save(transaction);
-        meterRegistry.counter("fintrack.transactions", "type", type.name(), "source", source).increment();
+        meterRegistry.counter("fintrack.transactions", "type", transaction.getType().name(), "source", source).increment();
         afterChange(userId, null, transaction, "created");
         return transaction;
     }

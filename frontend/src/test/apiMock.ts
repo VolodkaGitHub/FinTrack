@@ -25,6 +25,7 @@ export const endpoints = {
   userApi: {
     me: vi.fn(async () => fx.user),
     update: vi.fn(async (input: { displayName: string; currency: string }) => ({ ...fx.user, ...input })),
+    completeOnboarding: vi.fn(async () => ({ ...fx.user, onboardingCompleted: true })),
     changePassword: vi.fn(async (_input: { currentPassword?: string; newPassword: string }) => ({})),
     sessions: vi.fn(async () => fx.sessions),
     revokeSession: vi.fn(async (_id: number) => ({})),

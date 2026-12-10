@@ -43,6 +43,7 @@ export const authApi = {
 export const userApi = {
   me: () => api.get<User>('/users/me').then((r) => r.data),
   update: (input: { displayName: string; currency: string }) => api.put<User>('/users/me', input).then((r) => r.data),
+  completeOnboarding: () => api.post<User>('/users/me/onboarding').then((r) => r.data),
   changePassword: (input: { currentPassword?: string; newPassword: string }) => api.put('/users/me/password', input),
   sessions: () => api.get<Session[]>('/users/me/sessions').then((r) => r.data),
   revokeSession: (id: number) => api.delete(`/users/me/sessions/${id}`),

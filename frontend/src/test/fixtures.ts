@@ -30,6 +30,7 @@ export const user: User = {
   emailVerified: true,
   hasPassword: true,
   createdAt: created,
+  onboardingCompleted: true,
 };
 
 export const accounts: Account[] = [

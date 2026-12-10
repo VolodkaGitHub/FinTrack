@@ -88,6 +88,31 @@ class RecurringIntegrationTest extends ApiTestSupport {
     }
 
     @Test
+    void autoCreatedPaymentAwaitingSchedulerIsNotShownAsOverdue() throws Exception {
+        clock.setDate(LocalDate.of(2025, 5, 10));
+        JsonNode subscription = postJson("/api/recurring",
+                recurring("Хмарне сховище", "EXPENSE", "199", utilitiesCategory, "MONTHLY", 1, "2025-05-12", null, true), 201);
+        assertThat(countTransactions("сховище")).isZero();
+
+        // 13 травня планувальник ще не записав платіж за 12-те: він не прострочений, найближчий — у червні
+        clock.setDate(LocalDate.of(2025, 5, 13));
+        List<JsonNode> upcoming = new java.util.ArrayList<>();
+        getJson("/api/recurring/upcoming?days=40", 200).forEach(item -> {
+            if (item.get("name").asText().equals("Хмарне сховище")) {
+                upcoming.add(item);
+            }
+        });
+        assertThat(upcoming).hasSize(1);
+        assertThat(upcoming.get(0).get("date").asText()).isEqualTo("2025-06-12");
+        assertThat(upcoming.get(0).get("overdue").asBoolean()).isFalse();
+
+        recurringService.processDue(LocalDate.of(2025, 5, 13));
+        assertThat(countTransactions("сховище")).isEqualTo(1);
+        assertThat(byId(getJson("/api/recurring", 200), subscription.get("id").asLong()).get("nextDate").asText())
+                .isEqualTo("2025-06-12");
+    }
+
+    @Test
     void editingScheduleRecalculatesNextDateAndPausedTemplateIsNotProcessed() throws Exception {
         clock.setDate(LocalDate.of(2025, 8, 20));
         JsonNode salary = postJson("/api/recurring",

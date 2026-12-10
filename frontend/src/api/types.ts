@@ -20,6 +20,8 @@ export interface User {
   emailVerified: boolean;
   hasPassword: boolean;
   createdAt: string;
+  /** Майстер першого налаштування завершено або пропущено. */
+  onboardingCompleted: boolean;
 }
 
 export interface AuthTokens {

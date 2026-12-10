@@ -195,6 +195,26 @@ class FinanceFlowIntegrationTest extends ApiTestSupport {
     }
 
     @Test
+    void categoryDrillDownSeparatesParentFromSubcategories() throws Exception {
+        createTx("EXPENSE", "1200", cardId, supermarketId, null, null);
+        createTx("EXPENSE", "300", cardId, groceriesId, null, "Без уточнення підкатегорії");
+        createTx("EXPENSE", "500", cashId, cafeId, null, null);
+
+        // REQ-3.1: верхній рівень згортає підкатегорії в батьківську категорію
+        JsonNode shares = getJson("/api/analytics/categories?type=EXPENSE", 200);
+        assertThat(texts(shares, "name")).containsExactly("Продукти", "Кафе та ресторани");
+        assertThat(shares.get(0).get("amount").decimalValue()).isEqualByComparingTo("1500");
+        assertThat(shares.get(0).get("percent").asDouble()).isEqualTo(75.0);
+
+        // деталізація: операції самої батьківської категорії — окремою часткою, чужі категорії не потрапляють
+        JsonNode drill = getJson("/api/analytics/categories?type=EXPENSE&parentId=" + groceriesId, 200);
+        assertThat(texts(drill, "name")).containsExactly("Супермаркет", "Продукти (без підкатегорії)");
+        assertThat(drill.get(1).get("amount").decimalValue()).isEqualByComparingTo("300");
+        assertThat(drill.get(1).get("percent").asDouble()).isEqualTo(20.0);
+        assertThat(drill.get(1).get("hasChildren").asBoolean()).isFalse();
+    }
+
+    @Test
     void csvExportImportAndDuplicateDetection() throws Exception {
         createTx("EXPENSE", "120", cashId, cafeId, null, "Кава");
         createTx("INCOME", "1500", cardId, salaryId, null, "Аванс");

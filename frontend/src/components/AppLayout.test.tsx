@@ -1,18 +1,23 @@
 import { screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { User } from '../api/types';
 import * as fx from '../test/fixtures';
 import { renderWithProviders } from '../test/render';
 import { AppLayout } from './AppLayout';
 
-const { logout, lock, syncStatus } = vi.hoisted(() => ({
+const { auth, logout, lock, syncStatus } = vi.hoisted(() => ({
+  auth: { user: null as User | null },
   logout: vi.fn(),
   lock: { enabled: true, lock: vi.fn() },
   syncStatus: vi.fn(() => 'online'),
 }));
 
 vi.mock('../api/endpoints', async () => (await import('../test/apiMock')).endpoints);
-vi.mock('../auth/AuthContext', () => ({ useAuth: () => ({ user: fx.user, logout }), useCurrency: () => 'UAH' }));
+vi.mock('../auth/AuthContext', () => ({
+  useAuth: () => ({ user: auth.user, logout, setUser: vi.fn() }),
+  useCurrency: () => 'UAH',
+}));
 vi.mock('../lock/LockProvider', () => ({ useLock: () => lock }));
 vi.mock('../sync/SyncProvider', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../sync/SyncProvider')>()),
@@ -23,6 +28,7 @@ vi.mock('@mantine/notifications', () => ({ notifications: { show: vi.fn() } }));
 describe('AppLayout', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    auth.user = fx.user;
     lock.enabled = true;
     syncStatus.mockReturnValue('online');
   });
@@ -34,6 +40,15 @@ describe('AppLayout', () => {
     }
     expect(screen.getByText('Синхронізовано')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Огляд' })).toHaveAttribute('data-active', 'true');
+    // користувач уже пройшов знайомство — майстер не заважає
+    expect(screen.queryByText('Знайомство з FinTrack')).toBeNull();
+  });
+
+  it('greets a new user with the onboarding wizard', async () => {
+    auth.user = { ...fx.user, onboardingCompleted: false };
+    renderWithProviders(<AppLayout />);
+    expect(await screen.findByRole('dialog', { name: 'Знайомство з FinTrack' })).toBeInTheDocument();
+    expect(screen.getByText('Вітаємо, Олена!')).toBeInTheDocument();
   });
 
   it.each([

@@ -46,6 +46,9 @@ vi.mock('@mantine/notifications', () => ({ notifications: { show: vi.fn() } }));
 
 const pinInputs = () => Array.from(document.querySelectorAll<HTMLInputElement>('.mantine-PinInput-input'));
 
+/** Налаштування розкладено на вкладки; потрібну відкриваємо посиланням, як у застосунку. */
+const renderTab = (tab?: 'security' | 'data') => renderWithProviders(<SettingsPage />, { route: tab ? `/?tab=${tab}` : '/' });
+
 async function typePin(user: ReturnType<typeof userEvent.setup>, input: HTMLInputElement, pin: string) {
   await user.click(input);
   await user.keyboard(pin);
@@ -86,9 +89,28 @@ describe('SettingsPage', () => {
     expect(endpoints.userApi.update.mock.calls[0][0]).toEqual({ displayName: 'Олена Петрівна', currency: 'USD' });
   });
 
+  it('groups settings into tabs and opens a tab from the link', async () => {
+    const user = userEvent.setup();
+    renderTab('data');
+    expect(screen.getByRole('tab', { name: 'Дані' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByText('Імпорт з банку чи іншого застосунку')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Ім’я')).toBeNull();
+
+    await user.click(screen.getByRole('tab', { name: 'Безпека' }));
+    expect(screen.getByText('Захист доступу на цьому пристрої')).toBeInTheDocument();
+    expect(screen.queryByText('Імпорт з банку чи іншого застосунку')).toBeNull();
+  });
+
+  it('replays the onboarding wizard on request', async () => {
+    const user = userEvent.setup();
+    renderTab();
+    await user.click(screen.getByRole('button', { name: 'Показати вступ ще раз' }));
+    expect(setUser).toHaveBeenCalledWith({ ...fx.user, onboardingCompleted: false });
+  });
+
   it('changes the password and reports errors', async () => {
     const user = userEvent.setup();
-    renderWithProviders(<SettingsPage />);
+    renderTab('security');
     await user.type(screen.getByLabelText('Поточний пароль'), 'secret123');
     await user.type(screen.getByLabelText('Новий пароль'), 'newpass123');
     await user.type(screen.getByLabelText('Повторіть новий пароль'), 'newpass124');
@@ -121,10 +143,11 @@ describe('SettingsPage', () => {
   it('lets an account without password set one', async () => {
     const user = userEvent.setup();
     auth.user = { ...fx.user, authProvider: 'GOOGLE', hasPassword: false } satisfies User;
-    renderWithProviders(<SettingsPage />);
+    renderTab();
+    expect(screen.getByText('Вхід через Google')).toBeInTheDocument();
+    await user.click(screen.getByRole('tab', { name: 'Безпека' }));
     expect(screen.getByText('Встановити пароль')).toBeInTheDocument();
     expect(screen.queryByLabelText('Поточний пароль')).toBeNull();
-    expect(screen.getByText('Вхід через Google')).toBeInTheDocument();
     await user.type(screen.getByLabelText('Новий пароль'), 'newpass123');
     await user.type(screen.getByLabelText('Повторіть новий пароль'), 'newpass123');
     await user.click(screen.getByRole('button', { name: 'Змінити пароль' }));
@@ -141,9 +164,15 @@ describe('SettingsPage', () => {
     expect(endpoints.userApi.revokeSession.mock.calls[0][0]).toBe(2);
   });
 
+  it('names a device that did not report itself', async () => {
+    endpoints.userApi.sessions.mockResolvedValueOnce([{ ...fx.sessions[1], deviceName: null }]);
+    renderWithProviders(<SettingsPage />);
+    expect(await screen.findByText('Невідомий пристрій')).toBeInTheDocument();
+  });
+
   it('sets up a PIN and validates confirmation (REQ-4.4)', async () => {
     const user = userEvent.setup();
-    renderWithProviders(<SettingsPage />);
+    renderTab('security');
     expect(screen.getByText('вимкнено')).toBeInTheDocument();
 
     await typePin(user, pinInputs()[0], '1234');
@@ -160,7 +189,7 @@ describe('SettingsPage', () => {
   it('manages an enabled lock: timeout, biometrics, PIN change and disabling', async () => {
     const user = userEvent.setup();
     Object.assign(lock, { enabled: true, config: { pin: { length: 4 }, timeoutMinutes: 5 } });
-    renderWithProviders(<SettingsPage />);
+    renderTab('security');
     expect(screen.getByText('увімкнено')).toBeInTheDocument();
 
     await user.click(screen.getByLabelText('Блокувати після бездіяльності', { selector: 'input' }));
@@ -197,12 +226,15 @@ describe('SettingsPage', () => {
     const requestPermission = vi.fn(async () => 'granted');
     Object.defineProperty(globalThis, 'Notification', { value: { permission: 'default', requestPermission }, configurable: true });
     Object.assign(lock, { enabled: true, config: { pin: { length: 4 }, timeoutMinutes: 5, biometricCredentialId: 'cred' } });
-    renderWithProviders(<SettingsPage />);
+    renderTab('security');
 
     expect(await screen.findByText('Розблокування біометрією увімкнено')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Вимкнути' }));
     expect(lock.disableBiometric).toHaveBeenCalled();
 
+    // дозвіл на системні сповіщення — у профілі, а не серед налаштувань PIN-коду
+    expect(screen.queryByRole('button', { name: 'Дозволити системні сповіщення браузера' })).toBeNull();
+    await user.click(screen.getByRole('tab', { name: 'Профіль' }));
     await user.click(screen.getByRole('button', { name: 'Дозволити системні сповіщення браузера' }));
     expect(requestPermission).toHaveBeenCalled();
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Дозволити системні сповіщення браузера' })).toBeNull());
@@ -210,18 +242,18 @@ describe('SettingsPage', () => {
 
   it('explains that PIN protection needs a secure connection', () => {
     environment.crypto = false;
-    renderWithProviders(<SettingsPage />);
+    renderTab('security');
     expect(screen.getByText(/доступні лише через захищене з’єднання/)).toBeInTheDocument();
   });
 
   it('exports history to CSV (REQ-4.3)', async () => {
     const user = userEvent.setup();
-    renderWithProviders(<SettingsPage />);
+    renderTab('data');
     await user.click(screen.getByRole('button', { name: 'Завантажити CSV' }));
     await waitFor(() => expect(endpoints.dataApi.exportCsv).toHaveBeenCalledWith({ delimiter: 'comma' }));
 
-    await user.click(screen.getByLabelText('Роздільник', { selector: 'input' }));
-    await user.click(screen.getByRole('option', { name: /Крапка з комою/ }));
+    // замість вибору роздільника — зрозуміле «Відкриватиму в Excel»
+    await user.click(screen.getByLabelText('Відкриватиму в Excel'));
     await user.click(screen.getByLabelText('Період', { selector: 'input' }));
     await user.click(screen.getByRole('option', { name: 'Цей місяць' }));
     await user.click(screen.getByRole('button', { name: 'Завантажити CSV' }));
@@ -238,9 +270,11 @@ describe('SettingsPage', () => {
 
   it('previews and imports a CSV file (REQ-4.3)', async () => {
     const user = userEvent.setup();
-    renderWithProviders(<SettingsPage />);
+    renderTab('data');
     const file = new File(['Дата;Сума;Опис'], 'bank.csv', { type: 'text/csv' });
     await user.upload(document.querySelector<HTMLInputElement>('input[type="file"]')!, file);
+    // рідко потрібні параметри сховано
+    await user.click(screen.getByRole('button', { name: 'Додаткові параметри' }));
     await user.click(screen.getByLabelText('Створювати відсутні рахунки й категорії'));
     await user.click(screen.getByLabelText('Пропускати дублікати'));
     await user.click(await screen.findByRole('button', { name: 'Перевірити файл' }));
@@ -254,7 +288,9 @@ describe('SettingsPage', () => {
       }),
     );
     expect(await screen.findByText(/У файлі немає колонки рахунку/)).toBeInTheDocument();
-    expect(screen.getByText(/Розпізнані колонки: date ← «Дата», amount ← «Сума», note ← «Опис»/)).toBeInTheDocument();
+    expect(screen.getByText(/Рядків у файлі/)).toBeInTheDocument();
+    // технічні подробиці розбору (кодування, колонки) користувачу не показуються
+    expect(screen.queryByText(/Розпізнані колонки/)).toBeNull();
     expect(screen.getByText(/Буде створено: рахунок «Скарбничка», категорію «Витрата: Подорожі»/)).toBeInTheDocument();
     expect(screen.getAllByText('буде додано')).toHaveLength(2);
     expect(screen.getByText('Порожня дата')).toBeInTheDocument();
